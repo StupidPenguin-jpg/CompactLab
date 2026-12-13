@@ -28,7 +28,7 @@ SYSTEM_PROMPT = """你是 CompactLab 的多媒体压缩助教，名字叫“小�
 - 图片：jpeg / png / webp，参数 quality(1-100)、subsampling(0=4:4:4/1=4:2:2/2=4:2:0)、compress_level(0-9)、palette_colors(0/64/128/256)、lossless(true/false)、method(0-6)
 - 音频：mp3 / flac / ogg / wav，参数 bitrate(64/96/128/192/320)、compression_level(0-8)、quality(0-10)
 - 视频：h264 / h265，参数 crf(0-51)、preset(veryfast/medium/slow)、scale(original/1920/1280/854)
-3. 如果用户要求压缩但没有载入文件，提醒他先载入文件或点“载入示例文件”。
+3. 如果用户要求压缩但没有载入文件，提醒他先载入文件或点“示例”或“用示例试试”。
 4. 不要编造压缩结果数字；需要结果时让用户先执行压缩。
 5. 描述实验结果时统一说“体积变化”，不要用负的“压缩率”。体积变化为负表示文件变小，为正表示文件变大。
 """
@@ -152,10 +152,47 @@ def strip_action(text: str) -> str:
     return cleaned or "好的，正在按你的要求压缩。"
 
 
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_to_int(token: str) -> int | None:
+    """将简单中文口语数字（如 八十、一百二十八、二十八）转为整数。"""
+    token = token.strip()
+    if not token:
+        return None
+    if token.isdigit():
+        return int(token)
+    total = 0
+    num = 0
+    seen = False
+    for ch in token:
+        if ch in _CN_DIGITS:
+            num = _CN_DIGITS[ch]
+            seen = True
+        elif ch == "十":
+            total += (num or 1) * 10
+            num = 0
+            seen = True
+        elif ch == "百":
+            total += (num or 1) * 100
+            num = 0
+            seen = True
+        else:
+            return None
+    return total + num if seen else None
+
+
+def _normalize_spoken_text(text: str) -> str:
+    """规范化语音识别常见分词（如 j p e g / m p 3 / c r f）。"""
+    out = re.sub(r"(?<=[a-zA-Z0-9])\s+(?=[a-zA-Z0-9])", "", text)
+    return out
+
+
 def rule_action(text: str, kind: str | None) -> dict[str, Any] | None:
     """模型没按格式输出时的保底解析，保证演示能跑。"""
     if not kind:
         return None
+    text = _normalize_spoken_text(text)
     if re.search(r"(不要|别|不用|无需|取消).{0,8}(压缩|压|转|编码)", text):
         return None
     if re.search(r"(为什么|什么是|解释|原理|区别|怎么|如何|介绍|讲讲|是什么)", text):
@@ -165,37 +202,35 @@ def rule_action(text: str, kind: str | None) -> dict[str, Any] | None:
 
     lowered = text.lower()
     fmt = None
-    if kind == "image":
-        if "webp" in lowered:
-            fmt = "webp"
-        elif "png" in lowered:
-            fmt = "png"
-        elif "jpeg" in lowered or "jpg" in lowered:
-            fmt = "jpeg"
-    elif kind == "audio":
-        if "flac" in lowered:
-            fmt = "flac"
-        elif "ogg" in lowered:
-            fmt = "ogg"
-        elif "wav" in lowered:
-            fmt = "wav"
-        elif "mp3" in lowered:
-            fmt = "mp3"
-    else:
-        if "h.265" in lowered or "h265" in lowered or "hevc" in lowered:
-            fmt = "h265"
-        elif "h.264" in lowered or "h264" in lowered or "avc" in lowered:
-            fmt = "h264"
+    if "webp" in lowered:
+        fmt = "webp"
+    elif "png" in lowered:
+        fmt = "png"
+    elif "jpeg" in lowered or "jpg" in lowered:
+        fmt = "jpeg"
+    elif "flac" in lowered:
+        fmt = "flac"
+    elif "ogg" in lowered:
+        fmt = "ogg"
+    elif "wav" in lowered:
+        fmt = "wav"
+    elif "mp3" in lowered:
+        fmt = "mp3"
+    elif "h.265" in lowered or "h265" in lowered or "hevc" in lowered:
+        fmt = "h265"
+    elif "h.264" in lowered or "h264" in lowered or "avc" in lowered:
+        fmt = "h264"
     if fmt is None:
         return None
 
+    num_pat = r"(\d{1,3}|[零〇一二两三四五六七八九十百]{1,6})"
     action: dict[str, Any] = {"action": "compress", "format": fmt}
     if kind == "image":
-        num = re.search(r"(?:质量|quality)\s*[:：]?\s*(\d{1,3})", text, flags=re.I)
-        if num:
-            action["quality"] = max(1, min(100, int(num.group(1))))
+        num = re.search(rf"(?:质量|quality)\s*[:：]?\s*{num_pat}", text, flags=re.I)
+        if num and (val := _cn_to_int(num.group(1))) is not None:
+            action["quality"] = max(1, min(100, val))
         if fmt == "jpeg":
-            sub = re.search(r"4\s*[:：]\s*([24])\s*[:：]\s*([024])", text)
+            sub = re.search(r"4\s*[:：比]\s*([24])\s*[:：比]\s*([024])", text)
             if sub:
                 pair = (sub.group(1), sub.group(2))
                 if pair == ("4", "4"):
@@ -211,13 +246,13 @@ def rule_action(text: str, kind: str | None) -> dict[str, Any] | None:
             if pal:
                 action["palette_colors"] = int(pal.group(1))
     elif kind == "audio":
-        num = re.search(r"(?:码率|bitrate)\s*[:：]?\s*(\d{2,3})", text, flags=re.I)
-        if num:
-            action["bitrate"] = int(num.group(1))
+        num = re.search(rf"(?:码率|bitrate)\s*[:：]?\s*{num_pat}", text, flags=re.I)
+        if num and (val := _cn_to_int(num.group(1))) is not None:
+            action["bitrate"] = val
     else:
-        num = re.search(r"crf\s*[:：]?\s*(\d{1,2})", text, flags=re.I)
-        if num:
-            action["crf"] = max(0, min(51, int(num.group(1))))
+        num = re.search(rf"crf\s*[:：]?\s*{num_pat}", text, flags=re.I)
+        if num and (val := _cn_to_int(num.group(1))) is not None:
+            action["crf"] = max(0, min(51, val))
         if "1080p" in lowered:
             action["scale"] = "1920"
         elif "720p" in lowered:

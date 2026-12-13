@@ -55,11 +55,26 @@ class TestCoreAndApi(unittest.TestCase):
             finally:
                 out.unlink(missing_ok=True)
 
+        named = compress_image(str(sample), "jpeg", quality=80, source_name="我的封面.png")
+        named_out = Path(named["output_path"])
+        try:
+            self.assertEqual(named["download_name"], "我的封面_jpeg_q80.jpg")
+        finally:
+            named_out.unlink(missing_ok=True)
+
     def test_llm_helpers_and_sanitize(self) -> None:
         act = rule_action("请帮我把这张图压成质量 75 的 jpeg", "image")
         self.assertEqual(act, {"action": "compress", "format": "jpeg", "quality": 75})
         act_sub = rule_action("用 4:4:4 压成质量 88 的 jpeg", "image")
         self.assertEqual(act_sub, {"action": "compress", "format": "jpeg", "quality": 88, "subsampling": 0})
+        self.assertEqual(
+            rule_action("把当前文件压成质量八十的 j p e g", "image"),
+            {"action": "compress", "format": "jpeg", "quality": 80},
+        )
+        self.assertEqual(
+            rule_action("把当前文件压成码率一百二十八的 m p 3", "audio"),
+            {"action": "compress", "format": "mp3", "bitrate": 128},
+        )
         self.assertEqual(
             rule_action("把这张图压成无损 webp", "image"),
             {"action": "compress", "format": "webp", "lossless": True},
@@ -78,6 +93,14 @@ class TestCoreAndApi(unittest.TestCase):
 
         chunks = retrieve("4:2:0 色度抽样是什么", top_k=2)
         self.assertTrue(any("色度抽样" in c["title"] for c in chunks))
+        chunks_snr = retrieve("音频压缩里的 SNR 是什么意思", top_k=2)
+        self.assertTrue(any("SNR" in c["title"] for c in chunks_snr))
+
+    def test_cache_stats_and_keep_output(self) -> None:
+        stats = server_main.cache_stats()
+        self.assertTrue(stats["ok"])
+        self.assertIsInstance(stats["count"], int)
+        self.assertIsInstance(stats["bytes"], int)
 
     def test_contradicts_guardrail(self) -> None:
         self.assertTrue(server_main._contradicts("PNG 是一种有损压缩格式。"))
@@ -111,6 +134,32 @@ class TestCoreAndApi(unittest.TestCase):
         })
         self.assertTrue(resp["ok"])
         self.assertEqual(resp["action"], {"action": "compress", "format": "jpeg", "quality": 80})
+
+        mismatch = server_main.chat({
+            "messages": [{"role": "user", "content": "把当前文件压成 JPEG"}],
+            "context": {"kind": "audio", "file": {"name": "demo.wav", "kind": "audio", "size": 50000}},
+        })
+        self.assertTrue(mismatch["ok"])
+        self.assertIsNone(mismatch["action"])
+        self.assertIn("不能输出", mismatch["reply"])
+
+        snr_q = server_main.chat({
+            "messages": [{"role": "user", "content": "音频压缩里的 SNR 是什么意思？"}],
+            "context": {
+                "kind": "audio",
+                "file": {"name": "demo.wav", "kind": "audio", "size": 50000},
+                "result": {"output_size": 12000, "ratio": 0.76, "snr": 28.4, "elapsed_ms": 120},
+            },
+        })
+        self.assertTrue(snr_q["ok"])
+        self.assertIn("信噪比", snr_q["reply"])
+
+        h265_q = server_main.chat({
+            "messages": [{"role": "user", "content": "H.264 和 H.265 有什么区别？"}],
+            "context": {"kind": "video"},
+        })
+        self.assertTrue(h265_q["ok"])
+        self.assertIn("H.265", h265_q["reply"])
 
         ctx_text = server_main._context_text({
             "file": {"name": "demo.wav", "kind": "audio", "size": 50000},

@@ -170,6 +170,7 @@ def compress_image(
     compress_level: int = 6,
     palette_colors: int = 0,
     subsampling: int = 2,
+    source_name: str | None = None,
 ) -> dict[str, Any]:
     fmt = fmt.lower()
     if fmt not in ("jpeg", "png", "webp"):
@@ -183,7 +184,9 @@ def compress_image(
         tag = "webp_lossless"
     else:
         tag = f"{fmt}_q{quality}"
-    dst = new_output_path(src, tag, ext)
+    name_base = source_name or src
+    dst = new_output_path(name_base, tag, ext)
+    download_name = f"{safe_stem(name_base)}_{tag}{ext}"
 
     with Image.open(src) as raw:
         image = ImageOps.exif_transpose(raw)
@@ -231,6 +234,7 @@ def compress_image(
     return {
         "output_path": str(dst),
         "output_name": dst.name,
+        "download_name": download_name,
         "output_size": compressed_size,
         "original_size": original_size,
         "ratio": round(ratio, 4),

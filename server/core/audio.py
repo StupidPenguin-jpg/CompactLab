@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from core.media import file_size, new_output_path
+from core.media import file_size, new_output_path, safe_stem
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -134,6 +134,7 @@ def compress_audio(
     bitrate: int = 128,
     quality: int = 5,
     compression_level: int = 5,
+    source_name: str | None = None,
 ) -> dict[str, Any]:
     fmt = fmt.lower()
     if fmt not in ("mp3", "flac", "ogg", "wav"):
@@ -141,7 +142,17 @@ def compress_audio(
 
     info = _audio_info(src)
     original_size = file_size(src)
-    dst = new_output_path(src, f"{fmt}_{bitrate}k" if fmt == "mp3" else f"{fmt}", f".{fmt}")
+    if fmt == "mp3":
+        tag = f"mp3_{bitrate}k"
+    elif fmt == "flac":
+        tag = f"flac_l{compression_level}"
+    elif fmt == "ogg":
+        tag = f"ogg_q{quality}"
+    else:
+        tag = "wav"
+    name_base = source_name or src
+    dst = new_output_path(name_base, tag, f".{fmt}")
+    download_name = f"{safe_stem(name_base)}_{tag}.{fmt}"
 
     cmd = [ffmpeg_exe(), "-y", "-v", "error", "-i", src, "-vn"]
     if fmt == "mp3":
@@ -175,6 +186,7 @@ def compress_audio(
     return {
         "output_path": str(dst),
         "output_name": dst.name,
+        "download_name": download_name,
         "output_size": compressed_size,
         "original_size": original_size,
         "ratio": round(ratio, 4),

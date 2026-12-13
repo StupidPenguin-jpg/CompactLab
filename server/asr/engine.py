@@ -54,24 +54,34 @@ class AsrEngine:
                 self._error = str(exc)
                 raise
 
-    def _trim_silence(self, samples: np.ndarray) -> np.ndarray:
-        """若 silero_vad.onnx 可用，裁剪首尾静音，保留有效语音片段。"""
+    def _trim_silence(self, samples: np.ndarray) -> np.ndarray | None:
+        """若 silero_vad.onnx 可用，按 512 采样窗口分段送入 VAD，保留有效语音片段。
+        返回 None 表示整段音频未检测到有效人声（纯静音/底噪）。"""
+        if float(np.max(np.abs(samples))) < 1e-3:
+            return None
         if not VAD_MODEL.exists() or samples.size < 3200:
             return samples
         try:
             import sherpa_onnx
+            win = 512
             cfg = sherpa_onnx.VadModelConfig(
                 silero_vad=sherpa_onnx.SileroVadModelConfig(
                     model=str(VAD_MODEL),
-                    threshold=0.35,
+                    threshold=0.30,
                     min_silence_duration=0.35,
-                    min_speech_duration=0.15,
-                    window_size=512,
+                    min_speech_duration=0.12,
+                    window_size=win,
                 ),
                 sample_rate=16000,
             )
             vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=30)
-            vad.accept_waveform(samples)
+            # 末尾补 0.25s 静音并按 window_size 分块送入，防止丢弃尾音或被内部窗口截断
+            padded = np.concatenate([samples, np.zeros(4000, dtype=np.float32)])
+            for i in range(0, padded.size, win):
+                chunk = padded[i:i + win]
+                if chunk.size < win:
+                    chunk = np.pad(chunk, (0, win - chunk.size))
+                vad.accept_waveform(chunk)
             vad.flush()
             chunks: list[np.ndarray] = []
             while not vad.empty():
@@ -81,9 +91,9 @@ class AsrEngine:
                 vad.pop()
             if chunks:
                 return np.concatenate(chunks)
+            return None
         except Exception:  # noqa: BLE001
-            pass
-        return samples
+            return samples
 
     def transcribe(self, samples: np.ndarray) -> dict[str, Any]:
         self.load()
@@ -95,6 +105,16 @@ class AsrEngine:
             return {"text": "", "elapsed_ms": 0.0, "engine": "sherpa-onnx paraformer"}
         started = time.perf_counter()
         voiced = self._trim_silence(samples)
+        if voiced is None or voiced.size < 1600:
+            return {
+                "text": "",
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+                "engine": "sherpa-onnx paraformer",
+            }
+        # Paraformer 编码器对极短片段（<0.6s）容易触发 Reshape 异常，首尾补少量静音保证稳定解码
+        if voiced.size < 11200:
+            pad = np.zeros(3200, dtype=np.float32)
+            voiced = np.concatenate([pad, voiced, pad])
         with self._lock:
             stream = self._recognizer.create_stream()
             stream.accept_waveform(16000, voiced)

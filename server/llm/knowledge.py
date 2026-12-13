@@ -35,13 +35,18 @@ CHUNKS: list[dict] = [
     },
     {
         "title": "H.264 与 H.265",
-        "keywords": ["h264", "h265", "hevc", "视频", "crf", "gop"],
+        "keywords": ["h264", "h265", "h.264", "h.265", "hevc", "视频", "crf", "gop"],
         "text": "H.264 使用帧内预测、帧间运动补偿和 CABAC 熵编码；H.265（HEVC）把编码单元扩展到 64×64，增加更多预测模式，同画质通常比 H.264 省 30%–50% 码率。CRF 越低画质越好、体积越大；preset 越慢压缩率越高。",
     },
     {
         "title": "PSNR 与 SSIM",
         "keywords": ["psnr", "ssim", "质量评价", "指标"],
         "text": "PSNR 由均方误差计算，单位 dB，数值越高越接近原图，但对结构性失真不敏感。SSIM 从亮度、对比度、结构三方面比较，范围 0–1，越接近 1 越相似。两者都只是客观指标，最终还要结合人眼观看。",
+    },
+    {
+        "title": "音频 SNR（信噪比）",
+        "keywords": ["snr", "信噪比", "音频质量", "音质指标"],
+        "text": "SNR（信噪比，单位 dB）用于衡量有损压缩后音频信号能量与失真噪声能量的比值。数值越大说明失真越小、越接近原音频，一般 20 dB 以上听感较干净；FLAC/WAV 无损编码解码后与原采样完全一致，无失真误差。",
     },
     {
         "title": "Huffman、LZ77 与 RLE",
@@ -61,11 +66,18 @@ CHUNKS: list[dict] = [
 ]
 
 
+STRONG_TERMS = {
+    "psnr", "ssim", "snr", "crf", "4:2:0", "4:2:2", "4:4:4",
+    "rle", "lz77", "huffman", "webp", "flac", "mp3", "png", "jpeg", "jpg",
+    "h264", "h265", "h.264", "h.265", "hevc", "subsampling", "信噪比", "色度", "信息熵",
+}
+
+
 def retrieve_scored(query: str) -> list[tuple[int, dict]]:
     q = (query or "").lower()
     scored = []
     for chunk in CHUNKS:
-        score = sum(1 for kw in chunk["keywords"] if kw.lower() in q)
+        score = sum(2 if kw.lower() in STRONG_TERMS else 1 for kw in chunk["keywords"] if kw.lower() in q)
         if score:
             scored.append((score, chunk))
     scored.sort(key=lambda item: item[0], reverse=True)

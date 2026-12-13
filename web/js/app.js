@@ -40,9 +40,11 @@ const KIND_CONFIG = {
 const els = {
   serverStatus: $('#serverStatus'),
   statusText: $('#statusText'),
+  cacheBtn: $('#cacheBtn'),
   dropzone: $('#dropzone'),
   dropTitle: $('#dropTitle'),
   dropHint: $('#dropHint'),
+  dropSampleBtn: $('#dropSampleBtn'),
   fileInput: $('#fileInput'),
   sourceChip: $('#sourceChip'),
   fileName: $('#fileName'),
@@ -62,8 +64,12 @@ const els = {
   formatPills: $('#formatPills'),
   paramArea: $('#paramArea'),
   abToolbar: $('#abToolbar'),
+  abZoomIn: $('#abZoomIn'),
+  abZoomOut: $('#abZoomOut'),
+  abZoomReset: $('#abZoomReset'),
   startBtn: $('#startBtn'),
   downloadBtn: $('#downloadBtn'),
+  panelScanBtn: $('#panelScanBtn'),
   progressArea: $('#progressArea'),
   progressLabel: $('#progressLabel'),
   progressPct: $('#progressPct'),
@@ -96,7 +102,6 @@ const els = {
   statSsimHelp: $('#statSsimHelp'),
   statsStrip: $('#statsStrip'),
   helpPopover: $('#helpPopover'),
-  hint: $('#hint'),
   toast: $('#toast'),
 };
 
@@ -133,25 +138,52 @@ function notifyFileChange() {
   }));
 }
 
-function setHint(text) { els.hint.textContent = text || ''; }
-
 /* ---------------- 服务状态 ---------------- */
 
 async function checkHealth() {
   try {
     const res = await fetch('/api/health');
     if (!res.ok) throw new Error('health');
+    els.serverStatus.hidden = true;
     els.serverStatus.classList.add('is-ok');
     els.serverStatus.classList.remove('is-error');
-    els.serverStatus.title = '本地服务在线';
-    els.statusText.textContent = '';
     return true;
   } catch {
+    els.serverStatus.hidden = false;
     els.serverStatus.classList.add('is-error');
     els.serverStatus.classList.remove('is-ok');
     els.serverStatus.title = '后端未连接';
     els.statusText.textContent = '离线';
     return false;
+  }
+}
+
+async function clearCache() {
+  if (state.busy) return;
+  try {
+    const keep = state.result && state.result.output_name ? state.result.output_name : '';
+    const q = keep ? `?keep_output=${encodeURIComponent(keep)}` : '';
+    const statsRes = await fetch(`/api/cache/stats${q}`);
+    const stats = await statsRes.json();
+    if (!statsRes.ok) throw new Error(stats.error || '读取缓存信息失败');
+    if (!stats.count) {
+      toast('当前没有可清理的历史缓存');
+      return;
+    }
+    const ok = window.confirm(
+      `清理 ${stats.count} 个历史缓存文件（共 ${formatSize(stats.bytes)}）？\n不会影响示例文件和当前正在查看的素材。`
+    );
+    if (!ok) return;
+    const res = await fetch('/api/cache/clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keep_output: keep || null }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '清理失败');
+    toast(`已清理 ${data.deleted} 个缓存文件，释放 ${formatSize(data.freed_bytes)}`);
+  } catch (err) {
+    toast(err.message || '清理缓存失败');
   }
 }
 
@@ -163,6 +195,13 @@ function setView(view) {
     const lv = $('#lessonVideo');
     if (lv && !lv.paused) lv.pause();
   }
+  if (view !== 'lab') {
+    [els.audioOriginal, els.audioCompressed, els.videoOriginal, els.videoCompressed].forEach((m) => {
+      if (m && !m.paused) {
+        try { m.pause(); } catch {}
+      }
+    });
+  }
   $$('.tab').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.view === view));
   $$('.view').forEach((section) => { section.hidden = section.id !== `view-${view}`; });
   const content = $('.content');
@@ -170,6 +209,11 @@ function setView(view) {
 }
 
 /* ---------------- 媒体类型 ---------------- */
+
+function updateDropHint(kind) {
+  if (!els.dropHint) return;
+  els.dropHint.textContent = kind === 'image' ? '或点击选择 · 支持 Ctrl+V 粘贴截图' : '或点击选择本地文件';
+}
 
 function setKind(kind) {
   if (state.busy) return;
@@ -181,6 +225,7 @@ function setKind(kind) {
 
   $$('#kindPills .seg').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.kind === kind));
   els.dropTitle.textContent = KIND_CONFIG[kind].dropTitle;
+  updateDropHint(kind);
   els.fileInput.accept = KIND_CONFIG[kind].accept;
 
   setStatLabels();
@@ -253,7 +298,6 @@ async function uploadFile(file) {
     return;
   }
   setBusy(true, '正在读取文件…');
-  setHint('正在读取文件…');
   try {
     const form = new FormData();
     form.append('file', file);
@@ -264,7 +308,8 @@ async function uploadFile(file) {
     state.file = data.file;
     state.result = null;
     resetStats();
-    if (state.planMode === 'auto') {
+    if (state.planMode !== 'custom') {
+      state.planMode = 'auto';
       applyGoal(state.goal || 'balanced', { force: true });
     } else {
       updatePlanSummary();
@@ -272,10 +317,8 @@ async function uploadFile(file) {
     renderFile();
     updateStartState();
     notifyFileChange();
-    setHint('');
   } catch (err) {
     toast(err.message || '上传失败');
-    setHint('');
   } finally {
     setBusy(false);
   }
@@ -284,16 +327,17 @@ async function uploadFile(file) {
 async function loadSample() {
   if (state.busy) return;
   els.sampleBtn.disabled = true;
+  if (els.dropSampleBtn) els.dropSampleBtn.disabled = true;
   try {
     const res = await fetch(`/api/sample/${state.kind}`, { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '示例载入失败');
     setExternalFile(data.file);
-    setHint('');
   } catch (err) {
     toast(err.message || '示例载入失败');
   } finally {
     els.sampleBtn.disabled = false;
+    if (els.dropSampleBtn) els.dropSampleBtn.disabled = false;
   }
 }
 
@@ -304,10 +348,11 @@ function setExternalFile(file) {
   state.result = null;
   $$('#kindPills .seg').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.kind === file.kind));
   els.dropTitle.textContent = KIND_CONFIG[file.kind].dropTitle;
+  updateDropHint(file.kind);
   els.fileInput.accept = KIND_CONFIG[file.kind].accept;
   setStatLabels();
   resetStats();
-  if (kindChanged || state.planMode === 'auto') {
+  if (kindChanged || state.planMode !== 'custom') {
     state.planMode = 'auto';
     applyGoal(kindChanged ? 'balanced' : (state.goal || 'balanced'), { force: true });
   } else {
@@ -325,7 +370,6 @@ function clearFile() {
   state.file = null;
   state.result = null;
   resetPreview();
-  setHint('');
   updateStartState();
   notifyFileChange();
 }
@@ -724,9 +768,69 @@ function resetPreview() {
   els.videoCompressed.removeAttribute('src');
   els.abRange.value = 50;
   updateAb(50);
+  resetAbZoom();
   els.statOriginal.textContent = '—';
   resetStats();
-  setHint('');
+}
+
+let abZoom = 1;
+let abPanX = 0;
+let abPanY = 0;
+
+function clampAbPan() {
+  if (abZoom <= 1) {
+    abPanX = 0;
+    abPanY = 0;
+    return;
+  }
+  const rect = els.abView.getBoundingClientRect();
+  const isSide = els.abView.classList.contains('is-side');
+  const paneW = isSide ? rect.width / 2 : rect.width;
+  const paneH = rect.height;
+  const maxX = Math.max(0, ((abZoom - 1) * paneW) / 2);
+  const maxY = Math.max(0, ((abZoom - 1) * paneH) / 2);
+  abPanX = Math.max(-maxX, Math.min(maxX, abPanX));
+  abPanY = Math.max(-maxY, Math.min(maxY, abPanY));
+}
+
+function applyAbTransform() {
+  clampAbPan();
+  const tf = abZoom > 1 ? `translate(${abPanX.toFixed(1)}px, ${abPanY.toFixed(1)}px) scale(${abZoom.toFixed(3)})` : '';
+  els.abOriginal.style.transform = tf;
+  els.abCompressed.style.transform = tf;
+  els.abView.classList.toggle('is-zoomed', abZoom > 1);
+  if (els.abZoomReset) els.abZoomReset.textContent = `${Math.round(abZoom * 100)}%`;
+}
+
+function resetAbZoom() {
+  abZoom = 1;
+  abPanX = 0;
+  abPanY = 0;
+  applyAbTransform();
+}
+
+function setAbZoom(nextZoom, clientX = null, clientY = null) {
+  const clamped = Math.max(1, Math.min(6, nextZoom));
+  if (clamped === 1) {
+    resetAbZoom();
+    return;
+  }
+  if (clientX !== null && clientY !== null) {
+    const rect = els.abView.getBoundingClientRect();
+    const isSide = els.abView.classList.contains('is-side');
+    const inRight = isSide && (clientX - rect.left) > rect.width / 2;
+    const cx = isSide
+      ? (inRight ? rect.left + rect.width * 0.75 : rect.left + rect.width * 0.25)
+      : (rect.left + rect.width / 2);
+    const cy = rect.top + rect.height / 2;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const ratio = clamped / abZoom;
+    abPanX = dx - (dx - abPanX) * ratio;
+    abPanY = dy - (dy - abPanY) * ratio;
+  }
+  abZoom = clamped;
+  applyAbTransform();
 }
 
 function updateAb(value) {
@@ -743,6 +847,7 @@ function showImagePreview(result) {
   els.abCompressed.src = result.output_url;
   els.abRange.value = 50;
   updateAb(50);
+  resetAbZoom();
 }
 
 function showAudioPreview(result) {
@@ -863,6 +968,7 @@ function stopElapsedProgress() {
 function updateStartState() {
   els.startBtn.disabled = state.busy || !state.file;
   els.startBtn.textContent = state.busy ? '处理中' : (state.result ? '重新压缩' : '压缩');
+  if (els.panelScanBtn) els.panelScanBtn.disabled = state.busy || !state.file;
 }
 
 function setStatLabels() {
@@ -901,7 +1007,6 @@ async function startCompression() {
     setProgress(100);
     els.progressLabel.textContent = '完成';
     renderResult(result);
-    setHint('');
     return result;
   } catch (err) {
     stopElapsedProgress();
@@ -942,7 +1047,6 @@ async function runVideoJob(params) {
       els.progressLabel.textContent = '完成';
       state.result = data.result;
       renderResult(data.result);
-      setHint('');
       return data.result;
     }
   }
@@ -960,7 +1064,7 @@ function renderResult(result) {
   els.statTime.textContent = result.elapsed_ms ? `${Math.round(result.elapsed_ms)} ms` : '—';
   if (els.downloadBtn && result.output_url) {
     els.downloadBtn.href = result.output_url;
-    els.downloadBtn.download = result.output_name || 'compressed';
+    els.downloadBtn.download = result.download_name || result.output_name || 'compressed';
     els.downloadBtn.hidden = false;
   }
 
@@ -979,7 +1083,7 @@ function renderResult(result) {
   }
 }
 
-async function compressForAction(action, meta = {}) {
+function applyActionParams(action, meta = {}) {
   if (!state.file) throw new Error('请先载入文件');
   if (!KIND_CONFIG[state.kind].formats.includes(action.format)) {
     throw new Error(`当前载入的是${KIND_CONFIG[state.kind].label}，不能输出 ${action.format}`);
@@ -1023,17 +1127,25 @@ async function compressForAction(action, meta = {}) {
   renderGoals();
   updatePlanSummary();
 
-  const result = await startCompression();
+  if (meta.highlightStart && els.startBtn) {
+    els.startBtn.classList.remove('is-attention');
+    void els.startBtn.offsetWidth;
+    els.startBtn.classList.add('is-attention');
+  }
+
   return {
-    ...result,
-    _applied: {
-      format: state.format,
-      formatLabel: formatNameLabel(state.format),
-      params: finalParams,
-      details,
-      source: meta.source || 'chat',
-    },
+    format: state.format,
+    formatLabel: formatNameLabel(state.format),
+    params: finalParams,
+    details,
+    source: meta.source || 'chat',
   };
+}
+
+async function compressForAction(action, meta = {}) {
+  const applied = applyActionParams(action, meta);
+  const result = await startCompression();
+  return { ...result, _applied: applied };
 }
 
 /* ---------------- 事件 ---------------- */
@@ -1080,10 +1192,27 @@ if (els.abToolbar) {
     const isSide = btn.dataset.abMode === 'side';
     els.abView.classList.toggle('is-side', isSide);
     els.abToolbar.querySelectorAll('.ab-mode-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+    applyAbTransform();
   });
 }
+if (els.abZoomIn) els.abZoomIn.addEventListener('click', () => setAbZoom(abZoom < 1.5 ? 1.5 : abZoom * 1.5));
+if (els.abZoomOut) els.abZoomOut.addEventListener('click', () => setAbZoom(abZoom <= 1.25 ? 1 : abZoom / 1.5));
+if (els.abZoomReset) els.abZoomReset.addEventListener('click', resetAbZoom);
 
-els.dropzone.addEventListener('click', () => els.fileInput.click());
+if (els.dropSampleBtn) {
+  els.dropSampleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    loadSample();
+  });
+}
+if (els.cacheBtn) {
+  els.cacheBtn.addEventListener('click', clearCache);
+}
+
+els.dropzone.addEventListener('click', (e) => {
+  if (e.target.closest('button')) return;
+  els.fileInput.click();
+});
 els.dropzone.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); els.fileInput.click(); }
 });
@@ -1107,12 +1236,49 @@ els.dropzone.addEventListener('drop', (e) => {
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
 
+// 支持 Ctrl+V 直接粘贴剪贴板截图
+window.addEventListener('paste', (e) => {
+  if (state.busy) return;
+  const items = e.clipboardData && e.clipboardData.items;
+  if (!items) return;
+  let imageFile = null;
+  for (const item of items) {
+    if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+      imageFile = item.getAsFile();
+      break;
+    }
+  }
+  if (!imageFile) return;
+  e.preventDefault();
+  const ext = (imageFile.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const rawName = imageFile.name && imageFile.name !== 'image.png' ? imageFile.name : `截图_${stamp}.${ext}`;
+  const named = new File([imageFile], rawName, { type: imageFile.type || 'image/png' });
+  if (state.view !== 'lab') setView('lab');
+  if (state.kind !== 'image') setKind('image');
+  uploadFile(named);
+});
+
 els.clearBtn.addEventListener('click', clearFile);
 els.sampleBtn.addEventListener('click', loadSample);
 els.startBtn.addEventListener('click', () => { startCompression().catch(() => {}); });
+if (els.panelScanBtn) {
+  els.panelScanBtn.addEventListener('click', () => {
+    if (state.busy || !state.file || !window.CompactLabAI) return;
+    window.CompactLabAI.scan();
+  });
+}
 els.abRange.addEventListener('input', () => updateAb(Number(els.abRange.value)));
 
 let abDragging = false;
+let abPanning = false;
+let abPanStartX = 0;
+let abPanStartY = 0;
+let abPanOrigX = 0;
+let abPanOrigY = 0;
+
 function updateAbFromClientX(clientX) {
   const rect = els.abView.getBoundingClientRect();
   if (!rect.width) return;
@@ -1120,18 +1286,55 @@ function updateAbFromClientX(clientX) {
   els.abRange.value = String(Math.round(pct));
   updateAb(pct);
 }
+els.abView.addEventListener('wheel', (e) => {
+  if (e.target.closest('.ab-toolbar')) return;
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.25 : 0.8;
+  setAbZoom(abZoom * factor, e.clientX, e.clientY);
+}, { passive: false });
+els.abView.addEventListener('dblclick', (e) => {
+  if (e.target.closest('.ab-toolbar')) return;
+  resetAbZoom();
+});
+els.abView.addEventListener('contextmenu', (e) => {
+  if (abZoom > 1) e.preventDefault();
+});
 els.abView.addEventListener('pointerdown', (e) => {
-  if (els.abView.classList.contains('is-side') || e.target.closest('.ab-toolbar')) return;
+  if (e.target.closest('.ab-toolbar')) return;
+  const isSide = els.abView.classList.contains('is-side');
+  const wantsPan = abZoom > 1 && (isSide || e.button === 1 || e.button === 2 || e.shiftKey);
+  if (wantsPan) {
+    e.preventDefault();
+    abPanning = true;
+    abPanStartX = e.clientX;
+    abPanStartY = e.clientY;
+    abPanOrigX = abPanX;
+    abPanOrigY = abPanY;
+    els.abView.classList.add('is-panning');
+    els.abView.setPointerCapture(e.pointerId);
+    return;
+  }
+  if (isSide || e.button !== 0) return;
   abDragging = true;
   els.abView.setPointerCapture(e.pointerId);
   updateAbFromClientX(e.clientX);
 });
 els.abView.addEventListener('pointermove', (e) => {
+  if (abPanning) {
+    abPanX = abPanOrigX + (e.clientX - abPanStartX);
+    abPanY = abPanOrigY + (e.clientY - abPanStartY);
+    applyAbTransform();
+    return;
+  }
   if (!abDragging) return;
   updateAbFromClientX(e.clientX);
 });
 ['pointerup', 'pointercancel'].forEach((ev) => {
-  els.abView.addEventListener(ev, () => { abDragging = false; });
+  els.abView.addEventListener(ev, () => {
+    abDragging = false;
+    abPanning = false;
+    els.abView.classList.remove('is-panning');
+  });
 });
 
 /* ---------------- 问号气泡提示（支持点击与悬停） ---------------- */
@@ -1201,7 +1404,7 @@ window.addEventListener('resize', hideHelpPopover);
 
 /* ---------------- 启动 ---------------- */
 
-window.CompactLab = { state, toast, setView, formatSize, compressForAction, currentParamValues, checkHealth, els, setExternalFile };
+window.CompactLab = { state, toast, setView, formatSize, loadSample, applyActionParams, compressForAction, currentParamValues, checkHealth, els, setExternalFile };
 
 async function init() {
   setKind('image');

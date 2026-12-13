@@ -134,6 +134,57 @@ def health() -> dict[str, Any]:
     }
 
 
+def _cache_targets(keep_output: str | None = None) -> list[Path]:
+    """收集可安全清理的缓存文件：output 历史输出 + uploads 中非当前会话的残留 + .tmp 临时文件。"""
+    active_paths: set[Path] = set()
+    for rec in UPLOADS.values():
+        try:
+            active_paths.add(Path(rec["path"]).resolve())
+        except OSError:
+            pass
+    keep_name = Path(keep_output).name if keep_output else ""
+    targets: list[Path] = []
+    for folder, check_active in ((OUTPUT_DIR, False), (UPLOAD_DIR, True), (TMP_DIR, False)):
+        if not folder.exists():
+            continue
+        for item in folder.iterdir():
+            if not item.is_file():
+                continue
+            if folder == OUTPUT_DIR and keep_name and item.name == keep_name:
+                continue
+            if check_active:
+                try:
+                    if item.resolve() in active_paths:
+                        continue
+                except OSError:
+                    continue
+            targets.append(item)
+    return targets
+
+
+@app.get("/api/cache/stats")
+def cache_stats(keep_output: str | None = None) -> dict[str, Any]:
+    targets = _cache_targets(keep_output=keep_output)
+    total = sum(file_size(p) for p in targets)
+    return {"ok": True, "count": len(targets), "bytes": total}
+
+
+@app.post("/api/cache/clear")
+def cache_clear(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    keep = (payload or {}).get("keep_output") if isinstance(payload, dict) else None
+    deleted = 0
+    freed = 0
+    for path in _cache_targets(keep_output=keep):
+        sz = file_size(path)
+        try:
+            path.unlink(missing_ok=True)
+            deleted += 1
+            freed += sz
+        except OSError:
+            pass
+    return {"ok": True, "deleted": deleted, "freed_bytes": freed}
+
+
 @app.post("/api/upload")
 async def upload(file: UploadFile = File(...)) -> dict[str, Any]:
     name = file.filename or "media"
@@ -229,6 +280,7 @@ def compress(payload: dict[str, Any]) -> dict[str, Any]:
                 compress_level=_int_or(payload.get("compress_level"), 6),
                 palette_colors=_int_or(payload.get("palette_colors"), 0),
                 subsampling=_int_or(payload.get("subsampling"), 2),
+                source_name=record["name"],
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -244,6 +296,7 @@ def compress(payload: dict[str, Any]) -> dict[str, Any]:
                 bitrate=_int_or(payload.get("bitrate"), 128),
                 quality=_int_or(payload.get("quality"), 5),
                 compression_level=_int_or(payload.get("compression_level"), 5),
+                source_name=record["name"],
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -319,6 +372,7 @@ def start_video_job(payload: dict[str, Any]) -> dict[str, Any]:
                 preset=str(payload.get("preset") or "medium").lower(),
                 scale=str(payload.get("scale") or "original").lower(),
                 progress_cb=on_progress,
+                source_name=record["name"],
             )
             output_path = Path(result.pop("output_path"))
             result["output_url"] = f"/files/output/{output_path.name}"
@@ -545,14 +599,14 @@ def _benchmark_advice(context: dict[str, Any]) -> dict[str, Any] | None:
     if param is not None:
         if b_kind == "image":
             suggested_action = {"action": "compress", "format": "jpeg", "quality": max(1, min(100, param)), "subsampling": 2}
-            suggested_label = f"一键应用推荐：JPEG {best_item.get('label')}（4:2:0）"
+            suggested_label = f"填入推荐参数：JPEG {best_item.get('label')}（4:2:0）"
             suggested_meta = {"source": "benchmark", "fixedKeys": ["subsampling"]}
         elif b_kind == "audio":
             suggested_action = {"action": "compress", "format": "mp3", "bitrate": max(32, min(320, param))}
-            suggested_label = f"一键应用推荐：MP3 {best_item.get('label')}"
+            suggested_label = f"填入推荐参数：MP3 {best_item.get('label')}"
         elif b_kind == "video":
             suggested_action = {"action": "compress", "format": "h264", "crf": max(0, min(51, param)), "preset": "veryfast", "scale": "original"}
-            suggested_label = f"一键应用推荐：H.264 {best_item.get('label')}"
+            suggested_label = f"填入推荐参数：H.264 {best_item.get('label')}"
             suggested_meta = {"source": "benchmark", "fixedKeys": ["preset", "scale"]}
 
     return {
@@ -709,7 +763,7 @@ def chat(payload: dict[str, Any]) -> dict[str, Any]:
         if not context.get("file"):
             return {
                 "ok": True,
-                "reply": "请先载入一个文件，或点“载入示例文件”，我再执行压缩。",
+                "reply": "请先载入一个文件，或点“示例”/“用示例试试”，我再执行压缩。",
                 "action": None,
             }
         return {"ok": True, "reply": "好的，正在按你的要求压缩。", "action": action}
@@ -722,8 +776,11 @@ def chat(payload: dict[str, Any]) -> dict[str, Any]:
         if advice:
             return advice
 
-    # 2) 询问上次压缩结果时用固定模板回答，避免模型把体积变化说成负压缩率
-    if context.get("result") and re.search(
+    asks_concept = bool(re.search(r"(什么是|是什么意思|是什么|含义|定义|原理|区别|解释|干嘛的|怎么看)", last_user))
+    asks_current = bool(re.search(r"(当前|这张|这个|这段|该|怎么选|推荐|适合)", last_user))
+
+    # 2) 询问上次压缩结果时用固定模板回答（排除纯概念提问如“什么是 SNR”）
+    if context.get("result") and not asks_concept and re.search(
         r"(结果|效果|怎么样|体积|压缩率|PSNR|SSIM|SNR|多大|多少)", last_user, re.IGNORECASE
     ):
         reply = _result_answer(context)
@@ -733,9 +790,14 @@ def chat(payload: dict[str, Any]) -> dict[str, Any]:
 
     # 3) 高置信度纯概念问题直接引用课程知识库，避免小模型把无损/有损说反；
     #    若问题涉及“当前/这张/这个文件/怎么选/推荐”，则交给模型结合上下文回答。
-    asks_current = bool(re.search(r"(当前|这张|这个|这段|该|怎么选|推荐|适合)", last_user))
-    if total_score >= 3 and not asks_current:
-        return {"ok": True, "reply": _knowledge_answer(knowledge), "action": None}
+    if not asks_current and scored:
+        if total_score >= 3:
+            if asks_concept and not re.search(r"(区别|对比|vs)", last_user, re.IGNORECASE) and scored[0][0] >= 2:
+                return {"ok": True, "reply": _knowledge_answer([scored[0][1]]), "action": None}
+            return {"ok": True, "reply": _knowledge_answer(knowledge), "action": None}
+        if asks_concept and scored[0][0] >= 2:
+            chosen = knowledge[:2] if re.search(r"(区别|对比|vs)", last_user, re.IGNORECASE) else [scored[0][1]]
+            return {"ok": True, "reply": _knowledge_answer(chosen), "action": None}
 
     # 4) 其余问题交给本地模型
     context_text = _context_text(context)
@@ -763,7 +825,7 @@ def chat(payload: dict[str, Any]) -> dict[str, Any]:
         if not context.get("file"):
             return {
                 "ok": True,
-                "reply": "请先载入一个文件，或点“载入示例文件”，我再执行压缩。",
+                "reply": "请先载入一个文件，或点“示例”/“用示例试试”，我再执行压缩。",
                 "action": None,
             }
         return {"ok": True, "reply": reply.strip(), "action": action}
@@ -782,6 +844,7 @@ def asr_status() -> dict[str, Any]:
 
 @app.post("/api/asr")
 async def asr(audio: UploadFile = File(...)) -> dict[str, Any]:
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
     ext = Path(audio.filename or "audio.webm").suffix or ".webm"
     temp_path = TMP_DIR / f"asr_{uuid.uuid4().hex}{ext}"
     written = 0

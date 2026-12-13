@@ -107,7 +107,47 @@
     }
   }
 
-  async function executeAction(action, meta = {}) {
+  function formatAppliedLine(applied) {
+    if (!applied) return '';
+    const parts = [applied.formatLabel].concat(
+      (applied.details || []).map((d) => (d.tag ? `${d.text}（${d.tag}）` : d.text))
+    );
+    return parts.join(' · ');
+  }
+
+  function applySuggestionOnly(action, meta = {}) {
+    try {
+      if (window.CompactLab && window.CompactLab.state.view !== 'lab') {
+        window.CompactLab.setView('lab');
+      }
+      const applied = window.CompactLab.applyActionParams(action, { ...meta, highlightStart: true });
+      const paramLine = formatAppliedLine(applied);
+      const msgDiv = append('', 'bot');
+      if (paramLine) {
+        const pParams = document.createElement('p');
+        pParams.className = 'ai-msg-params';
+        pParams.textContent = paramLine;
+        msgDiv.append(pParams);
+      }
+      const pHint = document.createElement('p');
+      pHint.textContent = '已填入参数面板，点击「压缩」按钮即可开始。';
+      msgDiv.append(pHint);
+      body.scrollTop = body.scrollHeight;
+      if (window.CompactLab) window.CompactLab.toast('参数已填入，点击「压缩」开始');
+      history.push({ role: 'assistant', content: `${paramLine}\n已填入参数面板，等待手动压缩。` });
+    } catch (err) {
+      append(`填入参数失败：${err.message || err}`, 'bot');
+    }
+  }
+
+  async function executeAction(action, meta = {}, targetDiv = null, preface = '') {
+    const msgDiv = targetDiv || append('压缩中…', 'bot');
+    if (targetDiv) {
+      msgDiv.replaceChildren();
+      const p = document.createElement('p');
+      p.textContent = '压缩中…';
+      msgDiv.append(p);
+    }
     try {
       if (window.CompactLab && window.CompactLab.state.view !== 'lab') {
         window.CompactLab.setView('lab');
@@ -117,14 +157,7 @@
       const changeText = Math.abs(change) < 0.05
         ? '0.0%'
         : `${change > 0 ? '-' : '+'}${Math.abs(change).toFixed(1)}%`;
-      const applied = result._applied;
-      let paramLine = '';
-      if (applied) {
-        const parts = [applied.formatLabel].concat(
-          (applied.details || []).map((d) => (d.tag ? `${d.text}（${d.tag}）` : d.text))
-        );
-        paramLine = parts.join(' · ');
-      }
+      const paramLine = formatAppliedLine(result._applied);
       const summary = [
         `${sizeText(result.original_size)} → ${sizeText(result.output_size)} (${changeText})`,
         result.psnr !== undefined && result.psnr !== null ? `PSNR ${result.psnr} dB` : '',
@@ -132,7 +165,13 @@
         result.lossless ? '无损' : '',
       ].filter(Boolean).join(' · ');
 
-      const msgDiv = append('', 'bot');
+      msgDiv.replaceChildren();
+      delete msgDiv.dataset.pending;
+      if (preface) {
+        const pPre = document.createElement('p');
+        pPre.textContent = preface;
+        msgDiv.append(pPre);
+      }
       if (paramLine) {
         const pParams = document.createElement('p');
         pParams.className = 'ai-msg-params';
@@ -145,7 +184,12 @@
       body.scrollTop = body.scrollHeight;
       history.push({ role: 'assistant', content: paramLine ? `${paramLine}\n${summary}` : summary });
     } catch (err) {
-      append(`执行失败：${err.message || err}`, 'bot');
+      msgDiv.replaceChildren();
+      delete msgDiv.dataset.pending;
+      const pErr = document.createElement('p');
+      pErr.textContent = `执行失败：${err.message || err}`;
+      msgDiv.append(pErr);
+      body.scrollTop = body.scrollHeight;
     }
   }
 
@@ -153,10 +197,10 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'ai-apply-btn';
-    btn.textContent = label || `应用 ${String(action.format).toUpperCase()}`;
+    btn.textContent = label || `填入 ${String(action.format).toUpperCase()}`;
     btn.addEventListener('click', () => {
       if (chatting || (window.CompactLab && window.CompactLab.state.busy)) return;
-      executeAction(action, meta);
+      applySuggestionOnly(action, meta);
     });
     msgDiv.append(btn);
     body.scrollTop = body.scrollHeight;
@@ -186,7 +230,7 @@
       botDiv.classList.add('has-card');
       const diagCard = window.CompactLabBenchmark.buildDiagnosticCard(data, (pickedAction, _item, meta) => {
         if (chatting || (window.CompactLab && window.CompactLab.state.busy)) return;
-        executeAction(pickedAction, meta);
+        applySuggestionOnly(pickedAction, meta);
       });
       botDiv.append(diagCard);
       body.scrollTop = body.scrollHeight;
@@ -224,20 +268,25 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '请求失败');
+
+      if (data.action) {
+        const replyClean = (data.reply || '').trim();
+        const isBoilerplate = !replyClean || /^好的[，,]?\s*正在按你的要求压缩[。.]?$/.test(replyClean);
+        await executeAction(data.action, { source: 'chat' }, pending, isBoilerplate ? '' : replyClean);
+        return;
+      }
+
       pending.remove();
       let botDiv = null;
       if (data.reply) {
         botDiv = append(data.reply, 'bot');
         history.push({ role: 'assistant', content: data.reply });
-      } else if (!data.action) {
+      } else {
         botDiv = append('没听明白，换个说法试试。', 'bot');
       }
       if (data.suggested_action && botDiv) {
         const meta = data.suggested_meta || {};
         appendActionButton(botDiv, data.suggested_action, data.suggested_label, meta);
-      }
-      if (data.action) {
-        await executeAction(data.action);
       }
     } catch (err) {
       pending.remove();
@@ -247,11 +296,15 @@
     }
   }
 
+  const defaultPlaceholder = input ? input.placeholder : '提问或指令…';
+
   async function uploadRecording(blob) {
-    const hint = append('识别中…', 'sys');
+    const hint = append('语音识别中…', 'sys');
+    micBtn.disabled = true;
     try {
       const form = new FormData();
-      const ext = blob.type.includes('wav') ? 'wav' : 'webm';
+      const mime = (blob.type || '').toLowerCase();
+      const ext = mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : 'webm');
       form.append('audio', blob, `record.${ext}`);
       const res = await fetch('/api/asr', { method: 'POST', body: form });
       const data = await res.json();
@@ -259,7 +312,7 @@
       if (!res.ok) throw new Error(data.error || '识别失败');
       const text = (data.text || '').trim();
       if (!text) {
-        append('未识别到语音。', 'sys');
+        append('未识别到清晰语音，请靠近麦克风重试。', 'sys');
         return;
       }
       input.value = text;
@@ -267,33 +320,45 @@
     } catch (err) {
       hint.remove();
       append(`识别失败：${err.message || err}`, 'bot');
+    } finally {
+      micBtn.disabled = false;
     }
   }
 
   async function startRecording() {
-    if (starting) return;
+    if (starting || recording) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      append('当前环境不支持麦克风录音。', 'bot');
+      return;
+    }
     starting = true;
     micBtn.disabled = true;
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
+      mediaStream = stream;
       const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
-      const mime = candidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
-      const current = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+      const mime = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const current = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
       recorder = current;
       chunks = [];
       current.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
       current.onstop = () => {
-        mediaStream.getTracks().forEach((track) => track.stop());
-        mediaStream = null;
-        const blob = new Blob(chunks, { type: current.mimeType || 'audio/webm' });
-        if (blob.size > 1200) uploadRecording(blob);
+        stream.getTracks().forEach((track) => track.stop());
+        if (mediaStream === stream) mediaStream = null;
+        const blob = new Blob(chunks, { type: current.mimeType || mime || 'audio/webm' });
+        if (blob.size <= 400) {
+          append('录音时间太短，请说完话后再点停止。', 'sys');
+          return;
+        }
+        uploadRecording(blob);
       };
-      current.start();
+      current.start(250);
       recording = true;
       micBtn.classList.add('is-recording');
-      micBtn.title = '停止录音';
+      micBtn.title = '点击停止录音';
+      input.placeholder = '录音中，说完后再次点击麦克风结束…';
       recordTimer = setTimeout(() => stopRecording(), 15000);
     } catch (err) {
       if (mediaStream) {
@@ -315,6 +380,7 @@
     recording = false;
     micBtn.classList.remove('is-recording');
     micBtn.title = '语音输入';
+    input.placeholder = defaultPlaceholder;
   }
 
   function open(focusInput = true) {
@@ -358,15 +424,67 @@
     });
   }
 
+  function syncSuggestions() {
+    if (!suggestions) return;
+    const lab = window.CompactLab ? window.CompactLab.state : {};
+    const kind = lab.kind || 'image';
+    const hasFile = Boolean(lab.file);
+    let chips;
+    if (!hasFile) {
+      chips = [
+        { label: '载入示例试试', special: 'sample' },
+        { label: '无损 vs 有损', prompt: '无损压缩和有损压缩有什么区别？' },
+        { label: '为何压完变大', prompt: '为什么有时候压缩后反而变大了？' },
+      ];
+    } else if (kind === 'audio') {
+      chips = [
+        { label: '压成 128k MP3', prompt: '把当前文件压成码率 128 的 MP3' },
+        { label: 'FLAC vs MP3', prompt: 'FLAC 和 MP3 有什么区别？' },
+        { label: '什么是 SNR', prompt: '音频压缩里的 SNR 是什么意思？' },
+      ];
+    } else if (kind === 'video') {
+      chips = [
+        { label: '压成 CRF 28', prompt: '把当前文件压成 CRF 28 的 H.264' },
+        { label: 'H.264 vs H.265', prompt: 'H.264 和 H.265 有什么区别？' },
+        { label: '为何压完变大', prompt: '为什么有时候压缩后反而变大了？' },
+      ];
+    } else {
+      chips = [
+        { label: '压成 Q80 JPEG', prompt: '把当前文件压成质量 80 的 JPEG' },
+        { label: '无损 vs 有损', prompt: '无损压缩和有损压缩有什么区别？' },
+        { label: '为何压完变大', prompt: '为什么有时候压缩后反而变大了？' },
+      ];
+    }
+    suggestions.replaceChildren();
+    chips.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ai-chip';
+      btn.textContent = item.label;
+      if (item.special) btn.dataset.special = item.special;
+      if (item.prompt) btn.dataset.prompt = item.prompt;
+      suggestions.append(btn);
+    });
+  }
+
   sendBtn.addEventListener('click', send);
   if (suggestions) {
-    suggestions.addEventListener('click', (e) => {
+    suggestions.addEventListener('click', async (e) => {
       const btn = e.target.closest('.ai-chip');
       if (!btn || chatting) return;
+      if (btn.dataset.special === 'sample') {
+        if (window.CompactLab) {
+          if (window.CompactLab.state.view !== 'lab') window.CompactLab.setView('lab');
+          await window.CompactLab.loadSample();
+        }
+        return;
+      }
       input.value = btn.dataset.prompt || btn.textContent;
       send();
     });
   }
+  window.addEventListener('compactlab:filechange', syncSuggestions);
+  syncSuggestions();
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); send(); }
   });
@@ -384,6 +502,10 @@
   window.CompactLabAI = {
     open: () => open(true),
     close,
+    scan() {
+      if (drawer.hidden) open(false);
+      runDiagnosticFlow('');
+    },
     ask(promptText) {
       if (drawer.hidden) open(false);
       if (chatting) return;

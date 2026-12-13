@@ -24,10 +24,11 @@
       </nav>
 
       <div class="top-actions">
-        <span class="status" id="serverStatus" title="服务状态">
+        <span class="status" id="serverStatus" title="后端未连接" hidden>
           <span class="status-dot"></span>
-          <span id="statusText"></span>
+          <span id="statusText">离线</span>
         </span>
+        <button class="ghost-btn small cache-btn" id="cacheBtn" type="button" title="清理历史输出缓存">清理缓存</button>
         <button class="ai-btn is-active" id="aiBtn" type="button" aria-expanded="true" title="切换 AI 学伴">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter">
             <rect x="3" y="4" width="18" height="16"/>
@@ -90,7 +91,6 @@
               <button class="link-btn" id="clearBtn" type="button">更换</button>
             </div>
             <button class="ghost-btn small" id="sampleBtn" type="button">示例</button>
-            <span class="hint" id="hint"></span>
           </div>
 
           <div class="workspace">
@@ -103,7 +103,8 @@
                   </svg>
                 </div>
                 <p class="drop-title" id="dropTitle">拖入图片</p>
-                <p class="drop-hint" id="dropHint">或点击选择</p>
+                <p class="drop-hint" id="dropHint">或点击选择 · 支持 Ctrl+V 粘贴截图</p>
+                <button class="ghost-btn small drop-sample-btn" id="dropSampleBtn" type="button">用示例试试</button>
                 <input type="file" id="fileInput" hidden>
               </div>
 
@@ -116,8 +117,14 @@
                   <div class="ab-toolbar" id="abToolbar">
                     <button class="ab-mode-btn is-active" type="button" data-ab-mode="swipe">滑块</button>
                     <button class="ab-mode-btn" type="button" data-ab-mode="side">并排</button>
+                    <span class="ab-sep" aria-hidden="true"></span>
+                    <button class="ab-zoom-btn" id="abZoomOut" type="button" title="缩小">−</button>
+                    <button class="ab-zoom-val" id="abZoomReset" type="button" title="滚轮缩放；放大后按住 Shift 或中键拖动平移，点击重置">100%</button>
+                    <button class="ab-zoom-btn" id="abZoomIn" type="button" title="放大">+</button>
                   </div>
-                  <img class="ab-img" id="abOriginal" alt="原始图片">
+                  <div class="ab-pane">
+                    <img class="ab-img" id="abOriginal" alt="原始图片">
+                  </div>
                   <div class="ab-clip" id="abClip">
                     <img class="ab-img" id="abCompressed" alt="压缩后图片">
                   </div>
@@ -181,6 +188,13 @@
 
               <button class="primary-btn wide" id="startBtn" type="button" disabled>压缩</button>
               <a class="ghost-btn wide download-btn" id="downloadBtn" hidden download>下载</a>
+              <button class="ghost-btn wide scan-panel-btn" id="panelScanBtn" type="button" disabled>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                  <path d="M2 13V3M2 13h12"/>
+                  <path d="M4.5 10.5l3-3.5 2.5 2 3.5-4.5"/>
+                </svg>
+                <span>扫描各档位对比</span>
+              </button>
               <div class="progress-area" id="progressArea" hidden>
                 <div class="progress-head">
                   <span id="progressLabel">处理中</span>
@@ -259,7 +273,13 @@
             <h3>AI 学伴</h3>
           </div>
           <div class="ai-head-actions">
-            <button class="link-btn accent-link" id="aiQuickScanBtn" type="button">扫描选档</button>
+            <button class="ai-scan-btn" id="aiQuickScanBtn" type="button" title="扫描当前文件各压缩档位">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <path d="M2 13V3M2 13h12"/>
+                <path d="M4.5 10.5l3-3.5 2.5 2 3.5-4.5"/>
+              </svg>
+              <span>扫描选档</span>
+            </button>
             <button class="link-btn" id="aiClearBtn" type="button">清空</button>
             <button class="icon-btn" id="aiCloseBtn" type="button" title="收起">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square">

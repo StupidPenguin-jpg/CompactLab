@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 import cv2
 
-from core.media import file_size, new_output_path
+from core.media import file_size, new_output_path, safe_stem
 
 CREATE_NO_WINDOW = 0x08000000
 ProgressCb = Callable[[float], None] | None
@@ -98,6 +98,7 @@ def compress_video(
     preset: str = "medium",
     scale: str = "original",
     progress_cb: ProgressCb = None,
+    source_name: str | None = None,
 ) -> dict[str, Any]:
     fmt = fmt.lower()
     if fmt not in ("h264", "h265"):
@@ -106,7 +107,10 @@ def compress_video(
     info = _video_info(src)
     original_size = file_size(src)
     duration = info["duration"] or 0.0
-    dst = new_output_path(src, f"{fmt}_crf{crf}", ".mp4")
+    tag = f"{fmt}_crf{crf}"
+    name_base = source_name or src
+    dst = new_output_path(name_base, tag, ".mp4")
+    download_name = f"{safe_stem(name_base)}_{tag}.mp4"
 
     cmd = [ffmpeg_exe(), "-y", "-v", "error", "-i", src, "-c:v"]
     cmd += ["libx264" if fmt == "h264" else "libx265"]
@@ -155,6 +159,7 @@ def compress_video(
     return {
         "output_path": str(dst),
         "output_name": dst.name,
+        "download_name": download_name,
         "output_size": compressed_size,
         "original_size": original_size,
         "ratio": round(ratio, 4),
