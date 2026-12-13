@@ -1,0 +1,25 @@
+# CompactLab 运行依赖
+# Python 3.13；本机虚拟环境：E:\Dev\venvs\compactlab
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+
+# 多媒体处理
+Pillow>=10
+numpy>=1.26
+scipy>=1.11
+soundfile>=0.12
+librosa>=0.10
+opencv-python>=4.9
+imageio-ffmpeg>=0.5
+
+# 语音识别
+sherpa-onnx>=1.10
+
+# 本地大模型（首次使用再装也可）
+# torch 需按显卡/CUDA 版本单独安装；本机为 torch 2.6.0+cu124
+transformers>=4.45
+accelerate>=1.0
+
+# 工具脚本
+requests>=2.31

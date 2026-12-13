@@ -1,0 +1,25 @@
+[package]
+name = "compactlab"
+version = "0.1.0"
+description = "CompactLab 多媒体压缩实验室"
+edition = "2021"
+
+[[bin]]
+name = "CompactLab"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

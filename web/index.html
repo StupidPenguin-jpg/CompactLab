@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CompactLab · 多媒体压缩实验室</title>
+  <link rel="icon" href="/assets/logo.png">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="app has-ai">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <img src="/assets/logo.png" alt="">
+        </div>
+        <h1>CompactLab</h1>
+      </div>
+
+      <nav class="tabs" aria-label="主导航">
+        <button class="tab is-active" type="button" data-view="lesson">微课</button>
+        <button class="tab" type="button" data-view="lab">压缩</button>
+        <button class="tab" type="button" data-view="algo">算法</button>
+      </nav>
+
+      <div class="top-actions">
+        <span class="status" id="serverStatus" title="服务状态">
+          <span class="status-dot"></span>
+          <span id="statusText"></span>
+        </span>
+        <button class="ai-btn is-active" id="aiBtn" type="button" aria-expanded="true" title="切换 AI 学伴">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter">
+            <rect x="3" y="4" width="18" height="16"/>
+            <line x1="15" y1="4" x2="15" y2="20"/>
+          </svg>
+          <span>AI 学伴</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <main class="content">
+        <!-- ================= 微课 ================= -->
+        <section class="view" id="view-lesson">
+          <div class="hero">
+            <div class="hero-copy">
+              <h2>同一张图，为什么体积能差十倍？</h2>
+              <p>无损保留全部像素，有损舍弃次要细节换取更小体积。</p>
+              <div class="hero-actions">
+                <button class="primary-btn" type="button" data-goto="lab">进入实验</button>
+                <button class="ghost-btn" type="button" data-goto="algo">算法演示</button>
+              </div>
+            </div>
+            <div class="hero-media">
+              <video id="lessonVideo" controls preload="metadata" poster="/assets/lesson_poster.jpg" src="/files/sample/lesson.mp4"></video>
+            </div>
+          </div>
+
+          <div class="lesson-cards">
+            <button class="lesson-card" type="button" data-goto="lab" data-kind="image">
+              <strong>图片压缩</strong>
+              <span>JPEG · PNG · WebP</span>
+            </button>
+            <button class="lesson-card" type="button" data-goto="lab" data-kind="audio">
+              <strong>音频压缩</strong>
+              <span>MP3 · FLAC · OGG</span>
+            </button>
+            <button class="lesson-card" type="button" data-goto="lab" data-kind="video">
+              <strong>视频压缩</strong>
+              <span>H.264 · H.265</span>
+            </button>
+            <button class="lesson-card" type="button" data-goto="algo">
+              <strong>算法演示</strong>
+              <span>RLE · Huffman · LZ77</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- ================= 压缩 ================= -->
+        <section class="view" id="view-lab" hidden>
+          <div class="workbar">
+            <div class="segmented" id="kindPills" role="group" aria-label="媒体类型">
+              <button class="seg is-active" type="button" data-kind="image">图片</button>
+              <button class="seg" type="button" data-kind="audio">音频</button>
+              <button class="seg" type="button" data-kind="video">视频</button>
+            </div>
+            <div class="source-chip" id="sourceChip" hidden>
+              <span class="source-name" id="fileName"></span>
+              <span class="source-meta" id="fileMeta"></span>
+              <button class="link-btn" id="clearBtn" type="button">更换</button>
+            </div>
+            <button class="ghost-btn small" id="sampleBtn" type="button">示例</button>
+            <span class="hint" id="hint"></span>
+          </div>
+
+          <div class="workspace">
+            <section class="stage" id="stage">
+              <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="选择文件">
+                <div class="drop-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter">
+                    <path d="M12 15V4M8 8l4-4 4 4"/>
+                    <path d="M4 15v4h16v-4"/>
+                  </svg>
+                </div>
+                <p class="drop-title" id="dropTitle">拖入图片</p>
+                <p class="drop-hint" id="dropHint">或点击选择</p>
+                <input type="file" id="fileInput" hidden>
+              </div>
+
+              <div class="preview" id="preview" hidden>
+                <div class="image-preview" id="imagePreview">
+                  <img id="previewImage" alt="原始图片">
+                </div>
+
+                <div class="ab-view" id="abView" hidden>
+                  <div class="ab-toolbar" id="abToolbar">
+                    <button class="ab-mode-btn is-active" type="button" data-ab-mode="swipe">滑块</button>
+                    <button class="ab-mode-btn" type="button" data-ab-mode="side">并排</button>
+                  </div>
+                  <img class="ab-img" id="abOriginal" alt="原始图片">
+                  <div class="ab-clip" id="abClip">
+                    <img class="ab-img" id="abCompressed" alt="压缩后图片">
+                  </div>
+                  <div class="ab-line" id="abLine">
+                    <span class="ab-knob" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M8.5 7.5L4 12L8.5 16.5" stroke="#ffffff" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+                        <path d="M15.5 7.5L20 12L15.5 16.5" stroke="#ffffff" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+                        <rect x="11" y="5.5" width="2" height="13" fill="#c42832"/>
+                      </svg>
+                    </span>
+                  </div>
+                  <span class="ab-tag left">原图</span>
+                  <span class="ab-tag right">压缩后</span>
+                  <input class="ab-range" id="abRange" type="range" min="0" max="100" value="50" aria-label="对比滑块">
+                </div>
+
+                <div class="audio-view" id="audioView" hidden>
+                  <canvas id="waveCanvas" width="720" height="180"></canvas>
+                  <div class="audio-row">
+                    <div class="audio-item">
+                      <span class="mini-label">原始</span>
+                      <audio id="audioOriginal" controls></audio>
+                    </div>
+                    <div class="audio-item" id="audioOutBox" hidden>
+                      <span class="mini-label">压缩后</span>
+                      <audio id="audioCompressed" controls></audio>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="video-view" id="videoView" hidden>
+                  <div class="video-pair">
+                    <div class="video-item">
+                      <span class="mini-label">原始</span>
+                      <video id="videoOriginal" controls playsinline></video>
+                    </div>
+                    <div class="video-item" id="videoOutBox" hidden>
+                      <span class="mini-label">压缩后</span>
+                      <video id="videoCompressed" controls playsinline></video>
+                    </div>
+                  </div>
+                  <p class="video-note" id="videoNote" hidden></p>
+                </div>
+              </div>
+            </section>
+
+            <aside class="controls" id="controls" hidden>
+              <div class="control-block">
+                <span class="control-label">压缩目标</span>
+                <div class="goal-grid" id="goalBar"></div>
+              </div>
+
+              <div class="plan-summary" id="planSummary">
+                <div class="plan-head">
+                  <span class="plan-spec" id="planSpec">—</span>
+                  <span class="plan-badge" id="planBadge">自动</span>
+                </div>
+                <p class="plan-note" id="planNote"></p>
+              </div>
+
+              <button class="primary-btn wide" id="startBtn" type="button" disabled>压缩</button>
+              <a class="ghost-btn wide download-btn" id="downloadBtn" hidden download>下载</a>
+              <div class="progress-area" id="progressArea" hidden>
+                <div class="progress-head">
+                  <span id="progressLabel">处理中</span>
+                  <span id="progressPct">0%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+              </div>
+
+              <details class="adv-details" id="advDetails">
+                <summary class="adv-summary">
+                  <span>专业参数</span>
+                  <svg class="adv-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+                    <path d="M6 4l4 4-4 4"/>
+                  </svg>
+                </summary>
+                <div class="adv-body">
+                  <div class="control-block">
+                    <span class="control-label">格式</span>
+                    <div class="pills" id="formatPills"></div>
+                  </div>
+                  <div id="paramArea"></div>
+                </div>
+              </details>
+            </aside>
+          </div>
+
+          <div class="stats-strip" id="statsStrip" hidden>
+            <div class="stat"><span>原始</span><strong id="statOriginal">—</strong></div>
+            <div class="stat"><span>输出</span><strong id="statOutput">—</strong></div>
+            <div class="stat accent"><span>体积变化</span><strong id="statRatio">—</strong></div>
+            <div class="stat">
+              <span class="stat-label-row"><span id="statPsnrLabel">PSNR</span><button class="param-help" id="statPsnrHelp" type="button" aria-label="指标说明" data-tip="峰值信噪比（dB），数值越大越接近原图；40 dB 以上肉眼基本看不出差别">?</button></span>
+              <strong id="statPsnr">—</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label-row"><span id="statSsimLabel">SSIM</span><button class="param-help" id="statSsimHelp" type="button" aria-label="指标说明" data-tip="结构相似性（0–1），越接近 1 轮廓与质感越像原图；0.98 以上很稳">?</button></span>
+              <strong id="statSsim">—</strong>
+            </div>
+            <div class="stat"><span>耗时</span><strong id="statTime">—</strong></div>
+          </div>
+        </section>
+
+        <!-- ================= 算法 ================= -->
+        <section class="view" id="view-algo" hidden>
+          <div class="algo-layout">
+            <section class="panel algo-input">
+              <div class="segmented" id="algoPills" role="group" aria-label="算法">
+                <button class="seg is-active" type="button" data-algo="rle">RLE</button>
+                <button class="seg" type="button" data-algo="huffman">Huffman</button>
+                <button class="seg" type="button" data-algo="lz77">LZ77</button>
+                <button class="seg" type="button" data-algo="entropy">熵</button>
+              </div>
+              <textarea id="algoText" spellcheck="false">AAABBBCCCDDDDDDDDEEEE</textarea>
+              <div class="row">
+                <button class="primary-btn" id="algoRunBtn" type="button">运行</button>
+                <button class="ghost-btn" id="algoDemoBtn" type="button">示例</button>
+                <button class="ghost-btn" id="entropyFileBtn" type="button" hidden>选文件</button>
+                <input type="file" id="entropyFileInput" hidden>
+              </div>
+              <div class="algo-metrics" id="algoMetrics"></div>
+            </section>
+
+            <section class="panel algo-output">
+              <h3 id="algoTitle">RLE</h3>
+              <div class="algo-result" id="algoResult"></div>
+            </section>
+          </div>
+        </section>
+      </main>
+
+      <!-- ================= AI 学伴 ================= -->
+      <aside class="ai-drawer" id="aiDrawer" aria-label="AI 学伴">
+        <div class="ai-head">
+          <div class="ai-title-wrap">
+            <span class="ai-model-dot" id="aiStatus" title="模型待就绪"></span>
+            <h3>AI 学伴</h3>
+          </div>
+          <div class="ai-head-actions">
+            <button class="link-btn accent-link" id="aiQuickScanBtn" type="button">扫描选档</button>
+            <button class="link-btn" id="aiClearBtn" type="button">清空</button>
+            <button class="icon-btn" id="aiCloseBtn" type="button" title="收起">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square">
+                <path d="M9 6l6 6-6 6"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="ai-body" id="aiBody">
+          <div class="ai-msg ai-msg-bot" id="aiWelcomeMsg">
+            <p>可提问原理、输入压缩指令，或扫描对比各档位。</p>
+          </div>
+          <div class="ai-suggestions" id="aiSuggestions">
+            <button class="ai-chip" type="button" data-prompt="把当前文件压成质量 80 的 JPEG">压成 Q80 JPEG</button>
+            <button class="ai-chip" type="button" data-prompt="无损压缩和有损压缩有什么区别？">无损 vs 有损</button>
+            <button class="ai-chip" type="button" data-prompt="为什么有时候压缩后反而变大了？">为何压完变大</button>
+          </div>
+        </div>
+
+        <div class="ai-compose">
+          <button class="mic-btn" id="micBtn" type="button" title="语音输入">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+              <rect x="9" y="3" width="6" height="11" rx="3"/>
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
+            </svg>
+          </button>
+          <input id="aiInput" type="text" placeholder="提问或指令…" autocomplete="off">
+          <button class="primary-btn small" id="aiSendBtn" type="button">发送</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="help-popover" id="helpPopover" role="tooltip" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/js/app.js"></script>
+  <script src="/js/benchmark.js"></script>
+  <script src="/js/algo.js"></script>
+  <script src="/js/ai.js"></script>
+</body>
+</html>
