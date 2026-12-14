@@ -936,6 +936,45 @@ async def http_error(_request, exc: HTTPException) -> JSONResponse:
 
 
 if __name__ == "__main__":
+    import socket
+    import urllib.request
+    import webbrowser
     import uvicorn
-    print(f"CompactLab: http://{HOST}:{PORT}")
+
+    connect_host = "127.0.0.1" if HOST in ("0.0.0.0", "::", "") else HOST
+    url = f"http://{connect_host}:{PORT}"
+    health_url = f"{url}/api/health"
+    local_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    # 若端口已被占用，先区分是已有 CompactLab 还是其他程序，给出清晰提示
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.4)
+        in_use = probe.connect_ex((connect_host, PORT)) == 0
+    if in_use:
+        try:
+            with local_opener.open(health_url, timeout=1.0) as resp:
+                if resp.status == 200:
+                    print(f"[提示] CompactLab 已在运行：{url}")
+                    if os.environ.get("COMPACTLAB_OPEN_BROWSER") == "1":
+                        webbrowser.open(url)
+                    sys.exit(0)
+        except Exception:
+            pass
+        print(f"[错误] 端口 {PORT} 已被其他程序占用，可设置环境变量 COMPACTLAB_PORT 后重试。")
+        sys.exit(1)
+
+    if os.environ.get("COMPACTLAB_OPEN_BROWSER") == "1":
+        def _open_when_ready() -> None:
+            for _ in range(100):
+                time.sleep(0.25)
+                try:
+                    with local_opener.open(health_url, timeout=0.8) as resp:
+                        if resp.status == 200:
+                            webbrowser.open(url)
+                            return
+                except Exception:
+                    continue
+        threading.Thread(target=_open_when_ready, daemon=True).start()
+
+    print(f"CompactLab: {url}")
     uvicorn.run(app, host=HOST, port=PORT, log_level="info")
