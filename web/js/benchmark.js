@@ -322,6 +322,10 @@
       data.file_id = file.id;
       data._file = file;
       cacheByFileId.set(file.id, data);
+      if (cacheByFileId.size > 20) {
+        const oldestKey = cacheByFileId.keys().next().value;
+        cacheByFileId.delete(oldestKey);
+      }
       if (window.CompactLab) window.CompactLab.state.benchmark = data;
       return data;
     } finally {

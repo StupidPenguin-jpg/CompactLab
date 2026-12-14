@@ -11,3 +11,4 @@ models/vad/
 __pycache__/
 *.pyc
 .DS_Store
+/CompactLab.exe

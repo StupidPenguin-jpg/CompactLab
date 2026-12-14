@@ -2,6 +2,7 @@
 """CompactLab 本地服务：静态页面 + 媒体压缩 API。"""
 from __future__ import annotations
 
+import atexit
 import os
 import re
 import sys
@@ -13,14 +14,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-# 让临时文件也落在 E 盘项目内，避免写 C 盘
+# 让临时文件落在项目 .tmp 内，便于迁移且不污染系统盘
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 
 from config import (  # noqa: E402
     WEB_DIR, UPLOAD_DIR, OUTPUT_DIR, SAMPLE_DIR, TMP_DIR, HOST, PORT, MAX_UPLOAD_BYTES,
 )
-tempfile.tempdir = str(BASE.parent / ".tmp")
+TMP_DIR.mkdir(parents=True, exist_ok=True)
+tempfile.tempdir = str(TMP_DIR)
 os.environ["TMPDIR"] = tempfile.tempdir
 os.environ["TEMP"] = tempfile.tempdir
 os.environ["TMP"] = tempfile.tempdir
@@ -74,6 +76,7 @@ SAMPLE_FILES = {
 JOBS: dict[str, dict[str, Any]] = {}
 JOBS_LOCK = threading.Lock()
 VIDEO_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="video-job")
+atexit.register(lambda: VIDEO_EXECUTOR.shutdown(wait=False, cancel_futures=True))
 
 MAX_UPLOAD_RECORDS = 30
 MAX_JOB_RECORDS = 50
@@ -193,6 +196,7 @@ async def upload(file: UploadFile = File(...)) -> dict[str, Any]:
     if kind is None:
         raise HTTPException(400, f"暂不支持的文件类型：{ext or '未知'}")
 
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     fid = uuid.uuid4().hex
     dest = UPLOAD_DIR / f"{fid}{ext}"
     written = 0
@@ -709,8 +713,9 @@ def llm_status() -> dict[str, Any]:
 
 @app.post("/api/llm/load")
 def llm_load() -> dict[str, Any]:
-    if llm_engine.status().get("loaded"):
-        return {"ok": True, **llm_engine.status()}
+    st = llm_engine.status()
+    if st.get("loaded") or not st.get("available"):
+        return {"ok": True, **st}
 
     def safe_load() -> None:
         try:
@@ -799,10 +804,31 @@ def chat(payload: dict[str, Any]) -> dict[str, Any]:
             chosen = knowledge[:2] if re.search(r"(区别|对比|vs)", last_user, re.IGNORECASE) else [scored[0][1]]
             return {"ok": True, "reply": _knowledge_answer(chosen), "action": None}
 
-    # 4) 其余问题交给本地模型
+    # 4) 其余问题交给本地模型；若未下载大模型权重则优雅降级，避免直接报错
+    def _fallback_reply() -> dict[str, Any]:
+        if knowledge:
+            body = _knowledge_answer(knowledge[:2])
+            note = "（当前未检测到本地 Qwen 大模型权重，已按课程知识库模式回复；运行 python tools/prepare_models.py 下载权重后可启用完整自由对话。）"
+            return {"ok": True, "reply": f"{body}\n\n{note}", "action": None, "fallback": True}
+        return {
+            "ok": True,
+            "reply": (
+                "当前未检测到本地 Qwen 大模型权重，已自动切换为轻量知识库模式。\n"
+                "你仍可正常使用「扫描选档」、文字压缩指令（如“压成质量 80 的 JPEG”）和课程概念问答。\n"
+                "如需启用完整自由对话，请在项目根目录运行：python tools/prepare_models.py"
+            ),
+            "action": None,
+            "fallback": True,
+        }
+
+    if not llm_engine.status().get("available"):
+        return _fallback_reply()
+
     context_text = _context_text(context)
     try:
         reply = llm_engine.chat(messages, context_text, _knowledge_text(knowledge))
+    except (FileNotFoundError, ImportError):
+        return _fallback_reply()
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(503, f"本地模型不可用：{exc}") from exc
 
@@ -844,6 +870,11 @@ def asr_status() -> dict[str, Any]:
 
 @app.post("/api/asr")
 async def asr(audio: UploadFile = File(...)) -> dict[str, Any]:
+    if not asr_engine.status().get("available"):
+        raise HTTPException(
+            400,
+            "未检测到离线语音模型（models/asr/），请参考使用说明放入模型后重试；文字输入与扫描功能不受影响。",
+        )
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     ext = Path(audio.filename or "audio.webm").suffix or ".webm"
     temp_path = TMP_DIR / f"asr_{uuid.uuid4().hex}{ext}"

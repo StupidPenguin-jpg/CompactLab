@@ -161,6 +161,19 @@ class TestCoreAndApi(unittest.TestCase):
         self.assertTrue(h265_q["ok"])
         self.assertIn("H.265", h265_q["reply"])
 
+        orig_status = server_main.llm_engine.status
+        try:
+            server_main.llm_engine.status = lambda: {"status": "idle", "loaded": False, "available": False}
+            fb = server_main.chat({
+                "messages": [{"role": "user", "content": "你好，请问今天天气怎么样？"}],
+                "context": {"kind": "image"},
+            })
+            self.assertTrue(fb["ok"])
+            self.assertTrue(fb.get("fallback"))
+            self.assertIn("prepare_models.py", fb["reply"])
+        finally:
+            server_main.llm_engine.status = orig_status
+
         ctx_text = server_main._context_text({
             "file": {"name": "demo.wav", "kind": "audio", "size": 50000},
             "result": {"output_size": 12000, "ratio": 0.76, "snr": 28.4, "elapsed_ms": 120},

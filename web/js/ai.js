@@ -82,26 +82,33 @@
         setModelStatus('已就绪', 'ready');
         return;
       }
+      if (data.available === false) {
+        setModelStatus('轻量知识库模式（未下载大模型权重）', 'fallback');
+        return;
+      }
       setModelStatus('加载中', 'loading');
-      fetch('/api/llm/load', { method: 'POST' })
-        .then(() => {
-          clearInterval(pollTimer);
-          pollTimer = setInterval(async () => {
-            try {
-              const s = await (await fetch('/api/llm/status')).json();
-              if (s.loaded) {
-                setModelStatus('已就绪', 'ready');
-                clearInterval(pollTimer);
-              } else if (s.status === 'error') {
-                setModelStatus('未就绪', 'error');
-                clearInterval(pollTimer);
-              }
-            } catch {
+      const startPoll = () => {
+        clearInterval(pollTimer);
+        pollTimer = setInterval(async () => {
+          try {
+            const s = await (await fetch('/api/llm/status')).json();
+            if (s.loaded) {
+              setModelStatus('已就绪', 'ready');
+              clearInterval(pollTimer);
+            } else if (s.status === 'error') {
+              setModelStatus('未就绪', 'error');
               clearInterval(pollTimer);
             }
-          }, 1500);
-        })
-        .catch(() => {});
+          } catch {
+            clearInterval(pollTimer);
+          }
+        }, 1500);
+      };
+      if (data.status === 'loading') {
+        startPoll();
+      } else {
+        fetch('/api/llm/load', { method: 'POST' }).then(startPoll).catch(() => {});
+      }
     } catch {
       setModelStatus('离线', 'error');
     }
@@ -207,7 +214,7 @@
   }
 
   async function runDiagnosticFlow(userPrompt) {
-    if (chatting) return;
+    if (chatting || (window.CompactLab && window.CompactLab.state.busy)) return;
     chatting = true;
     if (userPrompt) {
       append(userPrompt, 'user');

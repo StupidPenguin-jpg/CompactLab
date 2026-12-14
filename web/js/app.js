@@ -1410,7 +1410,9 @@ async function init() {
   setKind('image');
   setView('lesson');
   await checkHealth();
-  setInterval(checkHealth, 20000);
+  setInterval(() => {
+    if (!document.hidden) checkHealth();
+  }, 20000);
 }
 
 init();

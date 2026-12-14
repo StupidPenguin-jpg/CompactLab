@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""项目路径与运行配置。所有可写目录都放在 E 盘项目内。"""
+"""项目路径与运行配置。所有可写目录均相对项目根目录，换机器或路径可直接运行。"""
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -13,8 +14,11 @@ TMP_DIR = BASE_DIR / ".tmp"
 for folder in (WEB_DIR, UPLOAD_DIR, OUTPUT_DIR, MODEL_DIR, SAMPLE_DIR, TMP_DIR):
     folder.mkdir(parents=True, exist_ok=True)
 
-HOST = "127.0.0.1"
-PORT = 8765
+HOST = os.environ.get("COMPACTLAB_HOST", "127.0.0.1")
+try:
+    PORT = int(os.environ.get("COMPACTLAB_PORT", "8765"))
+except ValueError:
+    PORT = 8765
 
 # 允许上传的最大体积（500MB），课程演示足够
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024

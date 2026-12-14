@@ -44,10 +44,18 @@ class LLMEngine:
         self._error: str | None = None
         self._device = ""
 
+    @staticmethod
+    def _weights_exist() -> bool:
+        return any(
+            (MODEL_DIR / name).exists()
+            for name in ("model.safetensors", "model.safetensors.index.json", "pytorch_model.bin")
+        )
+
     def status(self) -> dict[str, Any]:
         return {
             "status": self._status,
             "loaded": self._model is not None,
+            "available": self._weights_exist(),
             "device": self._device,
             "path": str(MODEL_DIR),
             "error": self._error,
@@ -70,22 +78,24 @@ class LLMEngine:
 
                 self._tokenizer = AutoTokenizer.from_pretrained(str(MODEL_DIR), trust_remote_code=True)
                 use_cuda = torch.cuda.is_available()
-                kwargs: dict[str, Any] = {
-                    "attn_implementation": "sdpa",
-                    "device_map": "auto" if use_cuda else "cpu",
-                }
+                kwargs: dict[str, Any] = {"attn_implementation": "sdpa"}
+                if use_cuda:
+                    kwargs["device_map"] = "auto"
                 try:
                     model = AutoModelForCausalLM.from_pretrained(
                         str(MODEL_DIR),
                         dtype=torch.float16 if use_cuda else torch.float32,
                         **kwargs,
                     )
-                except TypeError:
+                except (TypeError, ImportError):
+                    kwargs.pop("device_map", None)
                     model = AutoModelForCausalLM.from_pretrained(
                         str(MODEL_DIR),
                         torch_dtype=torch.float16 if use_cuda else torch.float32,
                         **kwargs,
                     )
+                    if use_cuda:
+                        model = model.to("cuda")
                 model.eval()
                 self._model = model
                 self._device = str(getattr(model, "device", "cuda" if use_cuda else "cpu"))

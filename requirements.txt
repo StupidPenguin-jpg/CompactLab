@@ -1,25 +1,20 @@
 # CompactLab 运行依赖
-# Python 3.13；本机虚拟环境：E:\Dev\venvs\compactlab
+# 建议 Python 3.10+（推荐 3.11–3.13）
+
+# 1. Web 服务与多媒体核心（必装：支持全部图片/音频/视频压缩、指标计算、算法实验室与知识库模式 AI 学伴）
 fastapi>=0.115
 uvicorn>=0.30
 python-multipart>=0.0.9
-
-# 多媒体处理
 Pillow>=10
 numpy>=1.26
 scipy>=1.11
 soundfile>=0.12
-librosa>=0.10
 opencv-python>=4.9
 imageio-ffmpeg>=0.5
+requests>=2.31
 
-# 语音识别
+# 2. 离线语音识别（可选：启用麦克风语音输入时安装）
 sherpa-onnx>=1.10
 
-# 本地大模型（首次使用再装也可）
-# torch 需按显卡/CUDA 版本单独安装；本机为 torch 2.6.0+cu124
+# 3. 本地大模型自由对话（可选：启用 Qwen2.5-1.5B 离线对话时安装，并按显卡情况安装 torch）
 transformers>=4.45
-accelerate>=1.0
-
-# 工具脚本
-requests>=2.31

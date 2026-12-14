@@ -1,95 +1,86 @@
 # CompactLab · 多媒体压缩实验室
 
-面向《多媒体技术》课程的教学案例：把无损/有损压缩从公式变成可操作、可对比、可提问的实验。
+面向《多媒体技术》课程的交互式教学案例与压缩实验平台，将无损/有损压缩从概念公式转化为可动手调节、可放大对比、可智能问询的实验系统。
 
-- 图片：PNG / JPEG / WebP，支持滑块与并排双模式对比、实时查看体积变化 / PSNR / SSIM 与直接下载
-- 音频：WAV / FLAC / MP3 / OGG，对称波形对比、互相关对齐 SNR
-- 视频：H.264 / H.265，CRF / preset / 分辨率可调，真实编码进度，单次解码同步计算 PSNR/SSIM
-- 实验台内置「极限体积 / 均衡推荐 / 高保真」三档快捷预设
-- 算法实验室：RLE / Huffman / LZ77 / 信息熵（支持本地文件字节熵分析）
-- AI 学伴：默认常驻右侧分栏（可随时折叠/展开），集成「全档位参数扫描 + 双轴曲线 + 一键应用推荐 + CSV 导出」，内置本地 Qwen2.5-1.5B、课程知识库与 Silero VAD + Paraformer 语音输入
+## 核心功能
 
-## 快速开始（网页版）
+- **微课导学**：内置课程微课视频播放，首页按「图片压缩 / 音频压缩 / 视频压缩 / 算法演示」一键直达。
+- **图片压缩**：支持 JPEG / PNG / WebP，提供滑块与并排双模式对比、100%–600% 同步缩放与平移、`Ctrl+V` 直接粘贴截图、实时计算体积变化 / PSNR / SSIM 与保留原文件名下载。
+- **音频压缩**：支持 MP3 / FLAC / OGG / WAV，浅色纸面双波形对比与互相关延迟对齐 SNR / 无损校验。
+- **视频压缩**：支持 H.264 / H.265，可调 CRF / 预设 / 分辨率，带真实编码进度条与单次解码同步 PSNR / SSIM 计算。
+- **按目标压缩 + 可折叠专业参数**：右侧面板直接按「尽量小 / 均衡 / 尽量清晰 / 完全无损」智能推荐方案并附白话理由；展开「专业参数」可自由微调格式、色度抽样、调色板、CRF 等，技术名词均配有可点击 `?` 白话气泡说明。
+- **算法实验室**：交互演示 RLE、Huffman（含动态树形图）、LZ77 与文本/本地文件字节信息熵。
+- **AI 学伴（默认常驻右侧、可随时收起）**：
+  - 集成「扫描选档」多档位实测、双轴趋势曲线、CSV 导出与固定项透明标注；点「应用」仅填入参数面板供手动确认，不擅自压缩；
+  - 支持直接下达文字/语音压缩指令（自动保留手动微调项并明确标出「沿用 / 默认 / 扫描固定」）；
+  - 内置课程知识库秒回、离线语音识别（Silero VAD + Paraformer）与本地 Qwen2.5-1.5B 大模型（未下载大权重时自动优雅降级为轻量知识库模式）。
+- **缓存管理**：顶栏提供「清理缓存」按钮，可一键清理历史输出文件而不影响示例素材和当前查看内容。
+
+---
+
+## 换电脑快速运行（网页版 · 推荐）
+
+项目所有路径均相对当前目录，解压到任意文件夹（支持中文路径）即可运行：
+
+1. **首次初始化环境**（仅第一次需要，需 Python 3.10+）：
+   双击 **`setup.bat`**（自动在当前目录创建 `.venv` 并安装 `requirements.txt` 依赖）。
+2. **启动应用**：
+   双击 **`run.bat`**，服务启动后会自动在默认浏览器打开 `http://127.0.0.1:8765`。
+   - 若 8765 端口被占用，可在命令行设置 `set COMPACTLAB_PORT=8766` 后运行 `run.bat`。
+   - 无需下载任何大模型权重，压缩实验、参数扫描、算法演示、文字压缩指令与课程知识库问答均已**开箱可用**。
+
+---
+
+## 可选：启用完整离线大模型与语音识别
+
+模型权重体积较大（约 3.25 GB），未包含在 50 MB 课程提交压缩包中；如需在本地恢复完整自由对话与麦克风语音输入：
 
 ```bat
-:: 1. 首次准备模型（ASR 79MB + Qwen 约 3GB）
-E:\Dev\venvs\compactlab\Scripts\python.exe tools\prepare_models.py
+:: 使用项目自带虚拟环境（或你的 Python）下载 Qwen2.5-1.5B-Instruct（国内镜像，支持断点续传）
+.venv\Scripts\python.exe tools\prepare_models.py
 
-:: 2. 启动
-run.bat
+:: 若手头已有课程语音实验的 Paraformer / Silero VAD 模型，可一并复制
+.venv\Scripts\python.exe tools\prepare_models.py --asr-dir <本地语音模型目录>
 ```
 
-浏览器打开 <http://127.0.0.1:8765>。
+| 模型 | 放置路径 | 大小 | 说明 |
+| --- | --- | --- | --- |
+| Qwen2.5-1.5B-Instruct | `models/llm/Qwen2.5-1.5B-Instruct/` | 约 3.0 GB | 本地自由问答（需额外安装 `torch`） |
+| Paraformer ASR | `models/asr/model.int8.onnx`、`tokens.txt` | 约 79 MB | 离线中文语音识别 |
+| Silero VAD | `models/vad/silero_vad.onnx` | 约 0.6 MB | 语音活动检测与静音裁剪 |
 
-微课页默认播放 `samples/lesson.mp4`（拉特兰之雨 1080p，约 8MB）；换视频时直接替换同名文件即可。
+---
 
-## 快速开始（Tauri 桌面版）
+## 可选：Tauri 桌面窗口模式
+
+如需以无地址栏的独立桌面窗口演示（需本机具备 Node.js 与 Rust 工具链）：
 
 ```bat
 npm install
 npm run dev
 ```
 
-Tauri 会先检查 8765 端口；如果没有后端，会自动拉起 `E:\Dev\venvs\compactlab\Scripts\python.exe server\main.py`，再打开桌面窗口。关闭窗口时会结束它自己启动的后端进程。
+Tauri 启动时会自动检测 `COMPACTLAB_PORT`（默认 `8765`），若后端未启动会自动拉起 `server/main.py`，关闭窗口时自动清理其拉起的后端进程。
 
-首次 `npm run dev` 需要编译 Rust，时间较长；之后启动很快。打包：
+---
 
-```bat
-npm run build
-```
-
-注意：`npm run build` 只打包 Tauri 外壳，Python 后端、模型和 FFmpeg 仍在项目环境中。换机器演示前按“模型说明”和 `requirements.txt` 准备环境；课程提交以源码 + 启动脚本为准。
-
-## 环境
-
-- Windows 10/11，WebView2
-- Python 3.13，虚拟环境 `E:\Dev\venvs\compactlab`
-- 依赖见 `requirements.txt`
-- FFmpeg 由 `imageio-ffmpeg` 自带，包含 libx264 / libx265 / NVENC
-- 语音识别：sherpa-onnx paraformer + silero VAD
-- 本地大模型：Qwen2.5-1.5B-Instruct（transformers + CUDA）
-
-## 模型说明
-
-模型体积较大，不放入提交压缩包：
-
-| 模型 | 位置 | 大小 | 来源 |
-| --- | --- | --- | --- |
-| paraformer ASR | `models/asr/` | 79 MB | 课程语音实验 |
-| silero VAD | `models/vad/` | 0.6 MB | 课程语音实验 |
-| Qwen2.5-1.5B | `models/llm/Qwen2.5-1.5B-Instruct/` | 约 3 GB | hf-mirror |
-
-换机器演示时运行 `tools/prepare_models.py`，或手动复制上述目录。
-
-## 目录
+## 目录结构
 
 ```text
 compactlab/
-├─ server/            FastAPI 后端：压缩、指标、算法、LLM、ASR/VAD
-├─ web/               前端：微课、压缩实验台、算法实验室、常驻 AI 学伴（含扫描选档）
-├─ src-tauri/         Tauri 2 桌面外壳（自动拉起/结束后端）
-├─ tests/             核心压缩、指标与接口单元测试
-├─ models/            ASR / VAD / Qwen（不入提交包）
-├─ samples/           演示素材
-├─ tools/             模型准备等脚本
-├─ run.bat            网页版启动脚本（优先检测 COMPACTLAB_PYTHON / .venv）
-└─ requirements.txt
+├─ server/            FastAPI 后端：媒体压缩、质量指标、参数扫描、知识库 / LLM / ASR
+├─ web/               前端静态资源：微课、压缩实验台、算法实验室、AI 学伴
+├─ src-tauri/         Tauri 2 桌面外壳源码（可选）
+├─ tests/             核心压缩、指标、缓存与接口单元测试
+├─ tools/             模型准备脚本（prepare_models.py）
+├─ samples/           示例素材（图片 / 音频 / 视频 / 微课）
+├─ setup.bat          一键创建本地 .venv 并安装依赖
+├─ run.bat            一键启动本地服务并打开浏览器
+└─ requirements.txt   Python 依赖清单
 ```
 
-## 回归测试
+## 运行单元测试
 
 ```bat
-E:\Dev\venvs\compactlab\Scripts\python.exe -m unittest discover -s tests -v
+python -m unittest discover -s tests -v
 ```
-
-## 使用提示
-
-- 如果浏览器仍显示旧页面，按 `Ctrl + F5` 强制刷新；Tauri 关闭窗口后重新打开即可。服务端已对 HTML/CSS/JS 设置 `no-store`。
-- AI 学伴默认常驻右侧（可点击右上角随时收起/展开），启动后会在后台自动加载本地模型，约 10–15 秒；加载期间压缩与扫描选档功能均不受影响。
-- 语音输入需要麦克风权限；浏览器地址必须是 `127.0.0.1` 或 `localhost`。
-- H.265 能否在页面里播放取决于系统 HEVC 扩展；指标仍会正常计算，建议演示时用 H.264。
-- 若 8765 端口被占用，先关闭占用程序；Tauri 不会重复启动后端。
-
-## 制作
-
-StupidPenguin-jpg

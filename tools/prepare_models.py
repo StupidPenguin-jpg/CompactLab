@@ -1,17 +1,21 @@
 # -*- coding: utf-8 -*-
-"""准备 CompactLab 运行所需的模型。
+"""准备 CompactLab 运行所需的本地模型权重。
 
 用法：
-    E:\\Dev\\venvs\\compactlab\\Scripts\\python.exe tools\\prepare_models.py
+    python tools/prepare_models.py
+    python tools/prepare_models.py --asr-dir <本地语音模型目录>
 
-内容：
-1. 从课程实验目录复制 paraformer ASR 与 silero VAD 模型（约 79MB）
-2. 从 hf-mirror 下载 Qwen2.5-1.5B-Instruct 权重（约 3GB，支持断点续传）
+说明：
+1. 自动从国内镜像 hf-mirror.com 下载 Qwen2.5-1.5B-Instruct（约 3 GB，支持断点续传）
+2. 可选通过 --asr-dir 或环境变量 COMPACTLAB_ASR_DIR 复制 Paraformer ASR 与 Silero VAD 模型（约 79 MB）
 
-模型体积较大，不放入提交压缩包；换机器演示时先运行本脚本。
+模型权重体积较大，不包含在 50 MB 课程提交压缩包中；换机器运行时执行本脚本即可恢复完整模式。
+未下载权重时，压缩实验、参数扫描选档、指令压缩与课程知识库问答仍可离线正常运行。
 """
 from __future__ import annotations
 
+import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -19,7 +23,6 @@ from pathlib import Path
 import requests
 
 ROOT = Path(__file__).resolve().parent.parent
-ASR_SRC = Path(r"E:\TASK\Multimedia\2026.10.30\pad_app\models")
 LLM_DIR = ROOT / "models" / "llm" / "Qwen2.5-1.5B-Instruct"
 BASE_URL = "https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct/resolve/main/"
 FILES = [
@@ -33,27 +36,38 @@ FILES = [
 ]
 MODEL_BYTES = 3087467144
 
+ASR_FILES = {
+    "asr/model.int8.onnx": ROOT / "models" / "asr" / "model.int8.onnx",
+    "asr/tokens.txt": ROOT / "models" / "asr" / "tokens.txt",
+    "vad/silero_vad.onnx": ROOT / "models" / "vad" / "silero_vad.onnx",
+}
 
-def copy_asr() -> None:
-    mapping = {
-        "asr/model.int8.onnx": ROOT / "models" / "asr" / "model.int8.onnx",
-        "asr/tokens.txt": ROOT / "models" / "asr" / "tokens.txt",
-        "vad/silero_vad.onnx": ROOT / "models" / "vad" / "silero_vad.onnx",
-    }
-    for rel, dst in mapping.items():
-        src = ASR_SRC / rel
+
+def prepare_asr(asr_src: Path | None) -> None:
+    missing: list[tuple[str, Path]] = []
+    for rel, dst in ASR_FILES.items():
         if dst.exists():
-            print(f"[ASR] 已存在 {dst.name}")
+            print(f"[ASR] 已存在 {dst.relative_to(ROOT)}")
             continue
-        if src.exists():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            print(f"[ASR] 复制 {rel} -> {dst}")
-        else:
-            print(f"[ASR] 缺少 {src}，请手动放置到 {dst}")
+        if asr_src is not None:
+            candidates = [asr_src / rel, asr_src / Path(rel).name]
+            found = next((c for c in candidates if c.is_file()), None)
+            if found is not None:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(found, dst)
+                print(f"[ASR] 已复制 {found} -> {dst.relative_to(ROOT)}")
+                continue
+        missing.append((rel, dst))
+
+    if missing:
+        print("[ASR] 尚未放置离线语音模型（文字输入与知识库问答不受影响）：")
+        for _, dst in missing:
+            print(f"      - {dst.relative_to(ROOT)}")
+        print("      如需启用语音输入，请将课程实验模型放入上述路径，或运行：")
+        print("      python tools/prepare_models.py --asr-dir <你的模型目录>")
 
 
-def download(name: str) -> None:
+def download_llm_file(name: str) -> None:
     dst = LLM_DIR / name
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists() and (name != "model.safetensors" or dst.stat().st_size == MODEL_BYTES):
@@ -82,15 +96,32 @@ def download(name: str) -> None:
         print()
 
 
-def main() -> int:
-    copy_asr()
-    for name in FILES:
-        try:
-            download(name)
-        except Exception as exc:  # noqa: BLE001
-            print(f"[LLM] {name} 下载失败：{exc}")
-            return 1
-    print("模型准备完成。")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="准备 CompactLab 离线大模型与语音识别权重")
+    parser.add_argument(
+        "--asr-dir",
+        default=os.environ.get("COMPACTLAB_ASR_DIR", ""),
+        help="本地 Paraformer / Silero VAD 模型所在目录（也可通过环境变量 COMPACTLAB_ASR_DIR 指定）",
+    )
+    parser.add_argument(
+        "--skip-llm",
+        action="store_true",
+        help="跳过 Qwen2.5-1.5B 下载，仅检查/复制语音模型",
+    )
+    args = parser.parse_args(argv)
+
+    asr_src = Path(args.asr_dir).expanduser() if args.asr_dir.strip() else None
+    prepare_asr(asr_src)
+
+    if not args.skip_llm:
+        for name in FILES:
+            try:
+                download_llm_file(name)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[LLM] {name} 下载失败：{exc}")
+                return 1
+
+    print("模型检查/准备完成。")
     return 0
 
 

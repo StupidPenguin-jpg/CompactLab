@@ -10,15 +10,9 @@ from typing import Any, Callable
 
 import cv2
 
-from core.media import file_size, new_output_path, safe_stem
+from core.media import SUBPROCESS_FLAGS, ffmpeg_exe, file_size, new_output_path, safe_stem
 
-CREATE_NO_WINDOW = 0x08000000
 ProgressCb = Callable[[float], None] | None
-
-
-def ffmpeg_exe() -> str:
-    import imageio_ffmpeg
-    return imageio_ffmpeg.get_ffmpeg_exe()
 
 
 def _run(cmd: list[str], progress_cb: ProgressCb = None, duration: float = 0.0) -> subprocess.CompletedProcess:
@@ -27,7 +21,7 @@ def _run(cmd: list[str], progress_cb: ProgressCb = None, duration: float = 0.0) 
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        creationflags=CREATE_NO_WINDOW,
+        **SUBPROCESS_FLAGS,
     )
     last = 0.0
     if proc.stdout is not None:
@@ -52,13 +46,15 @@ def _run(cmd: list[str], progress_cb: ProgressCb = None, duration: float = 0.0) 
 
 def _video_info(path: str) -> dict[str, Any]:
     cap = cv2.VideoCapture(path)
-    if not cap.isOpened():
-        raise ValueError("无法读取视频文件")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
-    frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    cap.release()
+    try:
+        if not cap.isOpened():
+            raise ValueError("无法读取视频文件")
+        fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
+        frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    finally:
+        cap.release()
     return {
         "width": width,
         "height": height,
@@ -77,7 +73,7 @@ def _metrics_both(src: str, dst: str) -> tuple[float | None, float | None]:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        creationflags=CREATE_NO_WINDOW,
+        **SUBPROCESS_FLAGS,
     )
     text = proc.stderr.decode("utf-8", "ignore")
     psnr: float | None = None

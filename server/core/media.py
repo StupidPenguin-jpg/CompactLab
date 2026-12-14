@@ -5,8 +5,11 @@ from __future__ import annotations
 import math
 import os
 import re
+import shutil
+import sys
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +22,22 @@ from config import IMAGE_EXTS, AUDIO_EXTS, VIDEO_EXTS, OUTPUT_DIR
 
 
 # ---------------------------------------------------------------- 基础工具
+
+SUBPROCESS_FLAGS: dict[str, Any] = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+
+
+@lru_cache(maxsize=1)
+def ffmpeg_exe() -> str:
+    """优先使用 imageio-ffmpeg 自带二进制，缺失时回退到系统 PATH 中的 ffmpeg。"""
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        found = shutil.which("ffmpeg")
+        if found:
+            return found
+        raise RuntimeError("未找到 FFmpeg，请安装 imageio-ffmpeg 或将 ffmpeg 加入系统 PATH")
+
 
 def kind_of(path: str | Path) -> str | None:
     ext = Path(path).suffix.lower()
@@ -40,6 +59,7 @@ def safe_stem(name: str, limit: int = 60) -> str:
 
 
 def new_output_path(source: str, tag: str, ext: str) -> Path:
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     short = uuid.uuid4().hex[:6]
     filename = f"{safe_stem(source)}_{tag}_{stamp}_{short}{ext}"
@@ -93,13 +113,15 @@ def probe_media(path: str, kind: str) -> dict[str, Any]:
     elif kind == "video":
         import cv2
         cap = cv2.VideoCapture(path)
-        if not cap.isOpened():
-            raise ValueError("无法读取视频文件")
-        fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
-        frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        cap.release()
+        try:
+            if not cap.isOpened():
+                raise ValueError("无法读取视频文件")
+            fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
+            frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        finally:
+            cap.release()
         duration = frames / fps if fps > 0 else 0.0
         info.update({
             "width": width,
@@ -218,7 +240,8 @@ def compress_image(
                 work = work.convert("RGBA") if "A" in work.getbands() else work.convert("RGB")
                 work = work.quantize(colors=colors, method=Image.Quantize.MEDIANCUT)
             work.save(dst, "PNG", optimize=True, compress_level=int(compress_level))
-            work.close()
+            if work is not image:
+                work.close()
 
         elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
 

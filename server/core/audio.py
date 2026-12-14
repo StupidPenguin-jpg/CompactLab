@@ -10,14 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from core.media import file_size, new_output_path, safe_stem
-
-CREATE_NO_WINDOW = 0x08000000
-
-
-def ffmpeg_exe() -> str:
-    import imageio_ffmpeg
-    return imageio_ffmpeg.get_ffmpeg_exe()
+from core.media import SUBPROCESS_FLAGS, ffmpeg_exe, file_size, new_output_path, safe_stem
 
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
@@ -26,7 +19,7 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        creationflags=CREATE_NO_WINDOW,
+        **SUBPROCESS_FLAGS,
     )
 
 
