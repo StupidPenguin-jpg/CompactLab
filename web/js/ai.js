@@ -426,7 +426,6 @@
       history.length = 0;
       const keep = [];
       if (welcomeMsg) keep.push(welcomeMsg);
-      if (suggestions) keep.push(suggestions);
       body.replaceChildren(...keep);
     });
   }

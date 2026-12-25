@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::net::TcpStream;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -43,10 +44,59 @@ fn find_server_script() -> Option<PathBuf> {
     out.into_iter().find(|path| path.exists())
 }
 
+fn dir_writable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".compactlab_probe_{}", std::process::id()));
+    if std::fs::write(&probe, b"ok").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        return true;
+    }
+    false
+}
+
+fn resolve_data_root(project_root: Option<&Path>) -> PathBuf {
+    if let Ok(custom) = std::env::var("COMPACTLAB_DATA_DIR") {
+        if !custom.trim().is_empty() {
+            return PathBuf::from(custom);
+        }
+    }
+    if let Some(root) = project_root {
+        if dir_writable(&root.join(".tmp")) {
+            return root.to_path_buf();
+        }
+    } else if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir_writable(&dir.join(".tmp")) {
+                return dir.to_path_buf();
+            }
+        }
+    }
+    std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("CompactLab")
+}
+
 fn python_exe(project_root: Option<&Path>) -> String {
     if let Ok(path) = std::env::var("COMPACTLAB_PYTHON") {
         if !path.trim().is_empty() {
             return path;
+        }
+    }
+    if let Some(root) = project_root {
+        let bundled = root.join("runtime").join("python.exe");
+        if bundled.exists() {
+            return bundled.to_string_lossy().to_string();
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join("runtime").join("python.exe");
+            if bundled.exists() {
+                return bundled.to_string_lossy().to_string();
+            }
         }
     }
     if let Some(root) = project_root {
@@ -74,7 +124,7 @@ fn python_exe(project_root: Option<&Path>) -> String {
     "python".to_string()
 }
 
-fn spawn_backend(port: u16, script: Option<&Path>) {
+fn spawn_backend(port: u16, script: Option<&Path>, data_root: &Path) {
     if backend_ready(port) {
         return;
     }
@@ -84,14 +134,17 @@ fn spawn_backend(port: u16, script: Option<&Path>) {
     };
     let workdir = script.parent().unwrap_or(Path::new(".")).to_path_buf();
     let project_root = workdir.parent();
-    let tmp = project_root.map(|p| p.join(".tmp")).unwrap_or_else(|| PathBuf::from(".tmp"));
+    let tmp = data_root.join(".tmp");
     let _ = std::fs::create_dir_all(&tmp);
 
     let mut command = Command::new(python_exe(project_root));
     command
         .arg(script)
         .current_dir(&workdir)
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
         .env("COMPACTLAB_PORT", port.to_string())
+        .env("COMPACTLAB_DATA_DIR", data_root)
         .env("PYTHONUTF8", "1")
         .env("TEMP", &tmp)
         .env("TMP", &tmp)
@@ -114,7 +167,7 @@ fn spawn_backend(port: u16, script: Option<&Path>) {
         }
     }
 
-    for _ in 0..80 {
+    for _ in 0..120 {
         if backend_ready(port) {
             break;
         }
@@ -140,26 +193,55 @@ fn kill_backend() {
     }
 }
 
+fn is_compactlab_running(port: u16) -> bool {
+    let Ok(addr) = format!("127.0.0.1:{port}").parse() else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let req = format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 512];
+    let n = stream.read(&mut buf).unwrap_or(0);
+    String::from_utf8_lossy(&buf[..n]).contains("CompactLab")
+}
+
+fn pick_port(preferred: u16) -> (u16, bool) {
+    if is_compactlab_running(preferred) {
+        return (preferred, true);
+    }
+    if TcpListener::bind(("127.0.0.1", preferred)).is_ok() {
+        return (preferred, false);
+    }
+    for p in (preferred + 1)..=(preferred.saturating_add(20)) {
+        if TcpListener::bind(("127.0.0.1", p)).is_ok() {
+            return (p, false);
+        }
+    }
+    (preferred, false)
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .setup(|app| {
-            let port = server_port();
+            let (port, already_running) = pick_port(server_port());
             let script = find_server_script();
-            spawn_backend(port, script.as_deref());
-
-            let url = url::Url::parse(&format!("http://127.0.0.1:{port}")).expect("invalid backend url");
-            /* WebView2 数据目录固定到项目内 data，避免往 C 盘用户目录写缓存 */
-            let data_dir = script
+            let project_root = script
                 .as_deref()
                 .and_then(|p| p.parent())
-                .and_then(|p| p.parent())
-                .map(|root| root.join("data"))
-                .or_else(|| {
-                    std::env::current_exe()
-                        .ok()
-                        .and_then(|exe| exe.parent().map(|dir| dir.join("data")))
-                })
-                .unwrap_or_else(|| PathBuf::from("data"));
+                .and_then(|p| p.parent());
+            let data_root = resolve_data_root(project_root);
+            if !already_running {
+                spawn_backend(port, script.as_deref(), &data_root);
+            }
+
+            let url = url::Url::parse(&format!("http://127.0.0.1:{port}")).expect("invalid backend url");
+            /* WebView2 数据目录优先放应用目录内 data，只读安装目录自动回退到 LocalAppData */
+            let data_dir = data_root.join("data");
             let _ = std::fs::create_dir_all(&data_dir);
 
             let window = tauri::WebviewWindowBuilder::new(
