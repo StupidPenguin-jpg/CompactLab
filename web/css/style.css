@@ -1485,6 +1485,34 @@ select { padding: 6px 8px; }
 }
 .mic-btn svg { width: 16px; height: 16px; }
 
+/* ---------------- 全局拖拽蒙层 ---------------- */
+
+.drag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 22, 26, 0.36);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+body.is-file-dragging .drag-overlay {
+  opacity: 1;
+}
+.drag-overlay-box {
+  padding: 18px 30px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  background: var(--panel-pure);
+  border: 1.5px dashed var(--obsidian);
+  border-radius: var(--radius);
+  box-shadow: 0 14px 36px rgba(20, 22, 26, 0.22);
+}
+
 /* ---------------- Toast ---------------- */
 
 .toast {

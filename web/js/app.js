@@ -289,12 +289,29 @@ function showOriginalPreview(file) {
   }
 }
 
+function detectFileKind(file) {
+  if (!file) return null;
+  const name = (file.name || '').toLowerCase();
+  const dot = name.lastIndexOf('.');
+  const ext = dot >= 0 ? name.slice(dot) : '';
+  if (ext) {
+    for (const [k, cfg] of Object.entries(KIND_CONFIG)) {
+      const allowed = cfg.accept.split(',').map((s) => s.trim().toLowerCase());
+      if (allowed.includes(ext)) return k;
+    }
+  }
+  const mime = (file.type || '').toLowerCase();
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime.startsWith('video/')) return 'video';
+  return null;
+}
+
 async function uploadFile(file) {
   if (!file || state.busy) return;
-  const allowed = KIND_CONFIG[state.kind].accept.split(',').map((s) => s.trim().toLowerCase());
-  const ext = '.' + (file.name.split('.').pop() || '').toLowerCase();
-  if (!allowed.includes(ext)) {
-    toast(`请选择${KIND_CONFIG[state.kind].label}文件`);
+  const detectedKind = detectFileKind(file);
+  if (!detectedKind) {
+    toast('暂不支持该文件格式，请拖入常见图片、音频或视频文件');
     return;
   }
   setBusy(true, '正在读取文件…');
@@ -304,19 +321,8 @@ async function uploadFile(file) {
     const res = await fetch('/api/upload', { method: 'POST', body: form });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '上传失败');
-    if (data.file.kind !== state.kind) throw new Error(`文件类型是${KIND_CONFIG[data.file.kind].label}，请切换对应标签`);
-    state.file = data.file;
-    state.result = null;
-    resetStats();
-    if (state.planMode !== 'custom') {
-      state.planMode = 'auto';
-      applyGoal(state.goal || 'balanced', { force: true });
-    } else {
-      updatePlanSummary();
-    }
-    renderFile();
-    updateStartState();
-    notifyFileChange();
+    if (state.view !== 'lab') setView('lab');
+    setExternalFile(data.file);
   } catch (err) {
     toast(err.message || '上传失败');
   } finally {
@@ -1221,20 +1227,68 @@ els.fileInput.addEventListener('change', () => {
   els.fileInput.value = '';
   uploadFile(file);
 });
-['dragenter', 'dragover'].forEach((type) => {
-  els.dropzone.addEventListener(type, (e) => { e.preventDefault(); els.dropzone.classList.add('is-dragover'); });
-});
-['dragleave', 'dragend'].forEach((type) => {
-  els.dropzone.addEventListener(type, () => els.dropzone.classList.remove('is-dragover'));
-});
-els.dropzone.addEventListener('drop', (e) => {
-  e.preventDefault();
+function hasDraggedFiles(e) {
+  const dt = e.dataTransfer;
+  if (!dt) return false;
+  if (dt.types && Array.from(dt.types).includes('Files')) return true;
+  if (dt.items && Array.from(dt.items).some((it) => it.kind === 'file')) return true;
+  return Boolean(dt.files && dt.files.length > 0);
+}
+
+let dragDepth = 0;
+function clearDragState() {
+  dragDepth = 0;
+  document.body.classList.remove('is-file-dragging');
   els.dropzone.classList.remove('is-dragover');
-  const file = e.dataTransfer.files && e.dataTransfer.files[0];
+}
+
+window.addEventListener('dragenter', (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  dragDepth += 1;
+  els.dropzone.classList.add('is-dragover');
+  if (els.dropzone.hidden || state.view !== 'lab') {
+    document.body.classList.add('is-file-dragging');
+  }
+});
+
+window.addEventListener('dragover', (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  els.dropzone.classList.add('is-dragover');
+  if (els.dropzone.hidden || state.view !== 'lab') {
+    document.body.classList.add('is-file-dragging');
+  }
+});
+
+window.addEventListener('dragleave', (e) => {
+  if (dragDepth <= 0) return;
+  dragDepth -= 1;
+  if (dragDepth === 0 || (e.clientX <= 0 && e.clientY <= 0)) {
+    clearDragState();
+  }
+});
+
+window.addEventListener('drop', (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  clearDragState();
+  const dt = e.dataTransfer;
+  let file = dt && dt.files && dt.files[0];
+  if (!file && dt && dt.items) {
+    for (const item of dt.items) {
+      if (item.kind === 'file') {
+        file = item.getAsFile();
+        if (file) break;
+      }
+    }
+  }
   if (file) uploadFile(file);
 });
-window.addEventListener('dragover', (e) => e.preventDefault());
-window.addEventListener('drop', (e) => e.preventDefault());
+
+window.addEventListener('dragend', clearDragState);
+window.addEventListener('blur', clearDragState);
 
 // 支持 Ctrl+V 直接粘贴剪贴板截图
 window.addEventListener('paste', (e) => {
@@ -1402,9 +1456,52 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('scroll', hideHelpPopover, true);
 window.addEventListener('resize', hideHelpPopover);
 
+/* ---------------- 桌面端原生拖放桥接 ---------------- */
+
+function setNativeDragging(active) {
+  if (active) {
+    els.dropzone.classList.add('is-dragover');
+    if (els.dropzone.hidden || state.view !== 'lab') {
+      document.body.classList.add('is-file-dragging');
+    }
+  } else {
+    clearDragState();
+  }
+}
+
+function setNativeBusy(busy) {
+  setBusy(Boolean(busy), '正在读取文件…');
+}
+
+function handleNativeDrop(data) {
+  clearDragState();
+  setBusy(false);
+  if (!data || !data.ok || !data.file) {
+    toast((data && data.error) || '拖入文件失败');
+    return;
+  }
+  if (state.view !== 'lab') setView('lab');
+  setExternalFile(data.file);
+}
+
 /* ---------------- 启动 ---------------- */
 
-window.CompactLab = { state, toast, setView, formatSize, loadSample, applyActionParams, compressForAction, currentParamValues, checkHealth, els, setExternalFile };
+window.CompactLab = {
+  state,
+  toast,
+  setView,
+  formatSize,
+  loadSample,
+  applyActionParams,
+  compressForAction,
+  currentParamValues,
+  checkHealth,
+  els,
+  setExternalFile,
+  setNativeDragging,
+  setNativeBusy,
+  handleNativeDrop,
+};
 
 async function init() {
   setKind('image');

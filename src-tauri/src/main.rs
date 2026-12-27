@@ -1,10 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::time::Duration;
 
 use tauri::Manager;
@@ -13,6 +14,7 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 static CHILD_PID: AtomicU32 = AtomicU32::new(0);
 static SPAWNED: AtomicBool = AtomicBool::new(false);
+static ACTIVE_PORT: AtomicU16 = AtomicU16::new(8765);
 
 fn server_port() -> u16 {
     std::env::var("COMPACTLAB_PORT")
@@ -225,10 +227,93 @@ fn pick_port(preferred: u16) -> (u16, bool) {
     (preferred, false)
 }
 
+fn upload_local_file(port: u16, path: &Path) -> Result<String, String> {
+    if !path.is_file() {
+        return Err("请拖入具体的图片、音频或视频文件（不支持文件夹）".to_string());
+    }
+    let meta = std::fs::metadata(path).map_err(|e| format!("无法读取文件信息：{e}"))?;
+    let file_len = meta.len();
+    if file_len == 0 {
+        return Err("拖入的文件为空".to_string());
+    }
+    let raw_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("media");
+    let safe_name: String = raw_name
+        .chars()
+        .map(|c| if c == '"' || c == '\r' || c == '\n' { '_' } else { c })
+        .collect();
+
+    let boundary = format!("----CompactLabNativeDrop{:016x}", std::process::id());
+    let prefix = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+    );
+    let suffix = format!("\r\n--{boundary}--\r\n");
+    let content_len = prefix.len() as u64 + file_len + suffix.len() as u64;
+
+    let headers = format!(
+        "POST /api/upload HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {content_len}\r\nConnection: close\r\n\r\n"
+    );
+
+    let addr = format!("127.0.0.1:{port}")
+        .parse()
+        .map_err(|_| "无效的本地服务地址".to_string())?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+        .map_err(|e| format!("无法连接本地服务：{e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
+
+    stream
+        .write_all(headers.as_bytes())
+        .and_then(|_| stream.write_all(prefix.as_bytes()))
+        .map_err(|e| format!("发送文件头失败：{e}"))?;
+
+    let mut file = File::open(path).map_err(|e| format!("打开文件失败：{e}"))?;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("读取文件失败：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        stream
+            .write_all(&buf[..n])
+            .map_err(|e| format!("发送文件内容失败：{e}"))?;
+    }
+    stream
+        .write_all(suffix.as_bytes())
+        .and_then(|_| stream.flush())
+        .map_err(|e| format!("完成上传失败：{e}"))?;
+
+    let mut resp = Vec::new();
+    stream
+        .read_to_end(&mut resp)
+        .map_err(|e| format!("读取服务端响应失败：{e}"))?;
+    let body_bytes = resp
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|pos| &resp[pos + 4..])
+        .unwrap_or(&resp[..]);
+    let body_text = String::from_utf8_lossy(body_bytes).trim().to_string();
+    if body_text.is_empty() {
+        return Err("服务端返回空响应".to_string());
+    }
+    Ok(body_text)
+}
+
+fn eval_drop_result(wv: &tauri::WebviewWindow, json_text: &str) {
+    let encoded = serde_json::to_string(json_text).unwrap_or_else(|_| "\"{}\"".to_string());
+    let js = format!(
+        "window.CompactLab && window.CompactLab.handleNativeDrop && window.CompactLab.handleNativeDrop(JSON.parse({encoded}));"
+    );
+    let _ = wv.eval(&js);
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .setup(|app| {
             let (port, already_running) = pick_port(server_port());
+            ACTIVE_PORT.store(port, Ordering::SeqCst);
             let script = find_server_script();
             let project_root = script
                 .as_deref()
@@ -259,11 +344,49 @@ fn main() {
             let _ = window.show();
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { .. } => {
                 kill_backend();
                 window.app_handle().exit(0);
             }
+            tauri::WindowEvent::DragDrop(drop_ev) => {
+                let app_handle = window.app_handle().clone();
+                let label = window.label().to_string();
+                match drop_ev {
+                    tauri::DragDropEvent::Enter { .. } => {
+                        if let Some(wv) = app_handle.get_webview_window(&label) {
+                            let _ = wv.eval("window.CompactLab && window.CompactLab.setNativeDragging && window.CompactLab.setNativeDragging(true);");
+                        }
+                    }
+                    tauri::DragDropEvent::Leave => {
+                        if let Some(wv) = app_handle.get_webview_window(&label) {
+                            let _ = wv.eval("window.CompactLab && window.CompactLab.setNativeDragging && window.CompactLab.setNativeDragging(false);");
+                        }
+                    }
+                    tauri::DragDropEvent::Drop { paths, .. } => {
+                        if let Some(wv) = app_handle.get_webview_window(&label) {
+                            let _ = wv.eval("window.CompactLab && window.CompactLab.setNativeDragging && window.CompactLab.setNativeDragging(false);");
+                        }
+                        if let Some(path) = paths.first().cloned() {
+                            let port = ACTIVE_PORT.load(Ordering::SeqCst);
+                            std::thread::spawn(move || {
+                                if let Some(wv) = app_handle.get_webview_window(&label) {
+                                    let _ = wv.eval("window.CompactLab && window.CompactLab.setNativeBusy && window.CompactLab.setNativeBusy(true);");
+                                }
+                                let payload = match upload_local_file(port, &path) {
+                                    Ok(body) => body,
+                                    Err(msg) => serde_json::json!({ "ok": false, "error": msg }).to_string(),
+                                };
+                                if let Some(wv) = app_handle.get_webview_window(&label) {
+                                    eval_drop_result(&wv, &payload);
+                                }
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building CompactLab");
